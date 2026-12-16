@@ -1,0 +1,2 @@
+# Public nodes to connect to first, one per line, such as:
+# node1.example.org:9444

@@ -1,0 +1,14 @@
+__pycache__/
+build/
+builds/
+dist/
+data/
+second-wallet/
+# Never commit a wallet
+wallet*.json
+peers.json
+blocks-*.jsonl
+.lock
+# Private launch notes
+LAUNCH.md
+bitcointalk-post.txt

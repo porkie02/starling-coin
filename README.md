@@ -1,0 +1,114 @@
+# Sterling test network
+
+An experimental SHA-256 coin: node, wallet and miner in one small program.
+
+**This is a test.** The coins have no value and aren't linked to the pound. The network may be reset at any time. The code hasn't had an independent security audit, so don't buy, sell or rely on these coins.
+
+> **Rehearsal version.** There are no public servers yet. To mine on your own, start the wallet with `--solo`. To join someone's server, start it with `--peer ADDRESS:9444`.
+
+## Get started
+
+Download the file for your system from the project's Releases page and check it, as shown below.
+
+**Windows 10 or 11 (64-bit)**
+
+1. Right-click the `windows-x64.zip` file, choose **Extract All**, and open the new folder.
+2. Open `sterling-qt.exe`.
+3. Windows may warn that it doesn't recognise the app, because it isn't signed with a paid certificate. Only choose **More info**, then **Run anyway**, if your checksum matched.
+
+**Linux (64-bit Intel or AMD, from about 2019 onwards)**
+
+```
+tar xzf *-linux-x64.tar.gz
+cd sterling-*/
+./sterling-qt
+```
+
+**Mac, or if you'd rather run the source code**
+
+Install Python 3.9 or newer, unzip the `source.zip` file, open a terminal in that folder and run:
+
+```
+python3 -m pip install cryptography PySide6-Essentials
+python3 sterling_qt.py
+```
+
+`python3 sterling.py` runs the same wallet in your browser instead, and doesn't need PySide6.
+
+Choose a password, write down your 12-word recovery phrase, then go to **Mining** and select **Start mining**. Keep the `app` folder next to the program, as it won't run without it.
+
+## Check your download
+
+Compare the file's SHA-256 checksum with the one on the Releases page.
+
+- **Windows:** `certutil -hashfile FILE.zip SHA256`
+- **Mac:** `shasum -a 256 FILE.zip`
+- **Linux:** `sha256sum FILE.zip`
+
+If they don't match exactly, delete the file.
+
+## Keep your wallet safe
+
+- Your recovery phrase is the only way back in if you lose your computer or password. Keep it on paper.
+- Nobody from this project will ever ask for your phrase or password.
+- Your keys are made on your computer and stored encrypted in a file called `wallet.json`. They're unlocked only while a payment is being signed.
+- Encryption can't protect you from malware that records your typing.
+- The 12 words use the standard BIP39 list, but other wallets can't open a Sterling wallet with them. Don't reuse a phrase from a wallet that holds real money.
+
+## Where your files are
+
+| Version | Folder |
+|---|---|
+| Windows app | `%APPDATA%` followed by the network name |
+| Linux app | `~/.local/share/` followed by the network name |
+| Source code | `data`, next to the program |
+
+In the app, **Help > About** shows the exact folder.
+
+## How it works
+
+| Setting | Value |
+|---|---|
+| Mining | Double SHA-256 proof of work |
+| Block time | About 30 seconds |
+| Difficulty | Adjusts every block, and falls while a block is overdue |
+| Reward | 50 tSTER, halving every 1,000,000 blocks |
+| Maximum supply | Just under 100 million tSTER |
+| Premine | None |
+| Mined coins can be spent after | 100 confirmations, about 50 minutes |
+| Deepest rewrite a node accepts | 200 blocks, about 100 minutes |
+| Smallest fee | 0.001 tSTER (each node can choose) |
+| Payments | Ed25519 signatures |
+
+`network.json` holds the launch time and the hash of a Bitcoin block from launch day. It shows that nobody could have mined this chain before that Bitcoin block existed.
+
+## Run a public node
+
+On an Ubuntu 22.04 or 24.04 server, unzip the `source.zip` file and run:
+
+```
+sudo bash setup-server.sh
+```
+
+On a fresh rented server, add `--firewall` to block every other incoming port except SSH. Leave it off if the server does anything else.
+
+On other systems, run `sterlingd`, or start the wallet with `--share`. At home, also forward port 9444 on your router. Sharing exposes blocks and payments, never your wallet.
+
+## Known limits
+
+- **A small network is easy to overpower.** Anyone who rents enough mining power can undo recent payments.
+- **Long splits don't heal by themselves.** A node that has been on a separate branch for more than 200 blocks must be reset: stop it, delete the `blocks-` file from its data folder, and start again. Leave `wallet.json` alone.
+- **Your computer's clock must be right**, to within five minutes.
+- Connections between nodes aren't encrypted. Blocks and payments are public anyway, but others can see your IP address.
+- Every node keeps the whole chain in memory.
+- Bitcoin mining machines don't work with it. Someone with custom software and faster hardware could still out-mine everyone else.
+
+## Report a security problem
+
+Please report it privately through the **Security** tab on the project's GitHub page, not in a public post.
+
+## Check the code
+
+```
+python -m unittest -v test_sterling
+```
