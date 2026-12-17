@@ -42,7 +42,7 @@ except ImportError:
 import mining
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 
 # ---------------------------------------------------------------- network rules
 # network.json names the network and its launch. Changing it, or any rule below,
@@ -132,6 +132,14 @@ def format_amount(units):
     text = f"{units // UNIT:,}.{units % UNIT:08d}".rstrip("0")
     whole, _, part = text.partition(".")
     return f"{whole}.{part.ljust(2, '0')}"
+
+
+def format_speed(rate):
+    """Hashes a second in the units miners use, such as 1.21 TH/s."""
+    units = ["H/s", "KH/s", "MH/s", "GH/s", "TH/s", "PH/s", "EH/s"]
+    while rate >= 999.995 and len(units) > 1:
+        rate, units = rate / 1000, units[1:]
+    return f"{rate:,.0f} {units[0]}" if units[0] == "H/s" else f"{rate:,.2f} {units[0]}"
 
 
 def parse_amount(text):
@@ -1663,7 +1671,7 @@ ol.words{columns:3;padding-left:28px;margin:16px 0;font-size:18px;line-height:1.
 <dl><dt>Still maturing</dt><dd id="maturing"></dd></dl><p class="soft" id="mature" style="margin:0"></p>
 <p class="soft" style="margin:14px 0 2px">Your address. Share it to receive coins.</p><code id="address"></code><p style="margin:14px 0 0"><button class="plain" id="copy">Copy address</button></p>
 <details id="backup"><summary>Show recovery phrase</summary><form id="f-show" style="margin-top:12px"><label>Password<input id="p-show" type="password" autocomplete="current-password" required></label><button class="plain">Show phrase</button><p class="msg" id="m-show" role="status"></p></form></details></section>
-<section><h2>Mining</h2><div class="big"><span id="rate"></span> <small>hashes a second</small></div>
+<section><h2>Mining</h2><div class="big"><span id="rate"></span> <small id="rateunit"></small></div>
 <dl><dt>Average hashes per block</dt><dd id="difficulty"></dd><dt>Reward for next block</dt><dd id="reward"></dd><dt>Blocks you found this session</dt><dd id="found"></dd></dl>
 <button id="mine"></button><p class="msg soft" id="why" role="status"></p></section>
 <section><h2>Send coins</h2><form id="f-send"><label>To address<input id="to" required autocomplete="off" spellcheck="false"></label>
@@ -1673,7 +1681,7 @@ ol.words{columns:3;padding-left:28px;margin:16px 0;font-size:18px;line-height:1.
 <section style="margin-top:16px"><h2>Network</h2><p class="soft" id="net" style="margin:-8px 0 8px"></p><details style="margin:0 0 8px"><summary id="peercount"></summary><ul id="peers" class="soft"></ul></details>
 <table><thead><tr><th>Block</th><th>Hash</th><th>Transactions</th><th>Found</th></tr></thead><tbody id="blocks"></tbody></table><pre id="detail" hidden></pre></section>
 </main><script>
-const $=id=>document.getElementById(id),num=n=>Number(n).toLocaleString('en-GB');let mining=false,shown='',check=[];
+const $=id=>document.getElementById(id),num=n=>Number(n).toLocaleString('en-GB'),speed=r=>{const u=['H/s','KH/s','MH/s','GH/s','TH/s','PH/s','EH/s'];let i=0;while(r>=999.995&&i<6){r/=1000;i++}return r.toLocaleString('en-GB',{minimumFractionDigits:i?2:0,maximumFractionDigits:i?2:0})+' '+u[i]};let mining=false,shown='',check=[];
 const post=(p,d)=>fetch(p,{method:'POST',headers:{'Content-Type':'application/json','X-Token':'__TOKEN__'},body:JSON.stringify(d)}).then(r=>r.json());
 const el=(t,x)=>{const e=document.createElement(t);e.textContent=x;return e};
 function say(id,t,c){$(id).textContent=t;$(id).className='msg '+(c||'')}
@@ -1694,10 +1702,10 @@ $('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('address')
 async function openBlock(h){const b=await(await fetch('/api/block?height='+h)).json();$('detail').hidden=false;$('detail').textContent=JSON.stringify(b,null,2)}
 async function refresh(){try{const s=await(await fetch('/api/status')).json();mining=s.mining;document.title=$('title').textContent=s.name+' test network';document.querySelectorAll('.tick').forEach(e=>e.textContent=s.ticker);
 $('setup').hidden=s.wallet;$('app').hidden=!s.wallet;
-if(s.wallet){$('balance').textContent=s.balance;$('maturing').textContent=s.maturing+' '+s.ticker;$('mature').textContent='Mined coins can be spent after '+s.maturity+' blocks.';$('address').textContent=s.address;$('rate').textContent=num(s.rate);$('difficulty').textContent=num(s.difficulty);$('reward').textContent=s.reward+' '+s.ticker;$('found').textContent=num(s.found);
+if(s.wallet){$('balance').textContent=s.balance;$('maturing').textContent=s.maturing+' '+s.ticker;$('mature').textContent='Mined coins can be spent after '+s.maturity+' blocks.';$('address').textContent=s.address;[$('rate').textContent,$('rateunit').textContent]=speed(s.rate).split(' ');$('difficulty').textContent=num(s.difficulty);$('reward').textContent=s.reward+' '+s.ticker;$('found').textContent=num(s.found);
 $('mine').textContent=mining?'Stop mining':'Start mining';$('mine').className=mining?'plain':'';$('why').textContent=mining&&s.blocked?s.blocked:'';
 $('activity').replaceChildren(...(s.activity.length?s.activity.map(a=>row(a.slice(0,3))):[row(['Nothing yet.'])]))}
-const live=s.peers.filter(p=>p[1]==='connected').length;$('net').textContent='Block '+num(s.height)+'. '+(s.checkpoint?'Final up to block '+num(s.checkpoint)+'. ':'')+''+s.supply+' '+s.ticker+' in existence. Payments waiting: '+s.waiting+'. Estimated network speed: '+(s.network_rate===null?'not enough blocks yet':num(s.network_rate)+' hashes a second')+'.';$('peercount').textContent='Connected to '+live+(live===1?' node':' nodes');$('peers').replaceChildren(...(s.peers.length?s.peers.map(p=>el('li',p[0]+': '+p[1])):[el('li','No nodes to connect to yet. Add one to seeds.txt or use --peer.')]));
+const live=s.peers.filter(p=>p[1]==='connected').length;$('net').textContent='Block '+num(s.height)+'. '+(s.checkpoint?'Final up to block '+num(s.checkpoint)+'. ':'')+''+s.supply+' '+s.ticker+' in existence. Payments waiting: '+s.waiting+'. Estimated network speed: '+(s.network_rate===null?'not enough blocks yet':speed(s.network_rate))+'.';$('peercount').textContent='Connected to '+live+(live===1?' node':' nodes');$('peers').replaceChildren(...(s.peers.length?s.peers.map(p=>el('li',p[0]+': '+p[1])):[el('li','No nodes to connect to yet. Add one to seeds.txt or use --peer.')]));
 const key=s.blocks[0].hash;if(key!==shown){shown=key;$('blocks').replaceChildren(...s.blocks.map(b=>{const o=el('button',num(b.height));o.className='plain';o.setAttribute('aria-label','Show block '+b.height);o.onclick=()=>openBlock(b.height);const t=document.createElement('span');t.dataset.t=b.time;return row([o,el('code',b.hash.slice(0,20)+'…'),String(b.txs),t])}))}
 document.querySelectorAll('[data-t]').forEach(e=>e.textContent=ago(+e.dataset.t))}catch(e){$('net').textContent='The wallet has stopped. Start it again, then refresh this page.'}}
 refresh();setInterval(refresh,1000);

@@ -190,6 +190,13 @@ class ChainTests(Base):
         self.assertIn(("Mined", "Block 7, confirmed"), states(self.alice))
         self.assertIn(("Mined", "Block 8, 99 of 100 checks"), states(self.alice))
 
+    def test_speeds_use_miners_units(self):
+        for rate, text in ((0, "0 H/s"), (999, "999 H/s"), (1000, "1.00 KH/s"), (857_501, "857.50 KH/s"),
+                           (999_999, "1.00 MH/s"), (5_213_000, "5.21 MH/s"), (500e9, "500.00 GH/s"),
+                           (1.21e12, "1.21 TH/s"), (110e12, "110.00 TH/s"), (2.5e15, "2.50 PH/s"),
+                           (5e18, "5.00 EH/s"), (5e21, "5,000.00 EH/s")):
+            self.assertEqual(s.format_speed(rate), text)
+
     def test_network_speed_estimate(self):
         from unittest import mock
         for _ in range(4):

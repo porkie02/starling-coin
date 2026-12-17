@@ -513,13 +513,6 @@ def in_words(seconds):
     return f"{seconds / 3600:.1f} hours"
 
 
-def speed(rate):
-    for size, name in ((1e15, "quadrillion"), (1e12, "trillion"), (1e9, "billion"), (1e6, "million")):
-        if rate >= size:
-            return f"{rate / size:.2f} {name}"
-    return f"{rate:,}"
-
-
 class MainWindow(QMainWindow):
     updated = Signal(object)
 
@@ -692,11 +685,13 @@ class MainWindow(QMainWindow):
 
     def build_mining(self, box):
         self.rate = label("0", "huge")
+        self.rate.setAccessibleName("Your mining speed")
         self.rate.setWordWrap(False)
         row = QHBoxLayout()
         row.setSpacing(10)
         row.addWidget(self.rate, 0, Qt.AlignBottom)
-        row.addWidget(label("hashes a second", "unit"), 0, Qt.AlignBottom)
+        self.rate_unit = label("H/s", "unit")
+        row.addWidget(self.rate_unit, 0, Qt.AlignBottom)
         row.addStretch()
         box.addLayout(row)
         self.chart = RateChart()
@@ -787,7 +782,7 @@ class MainWindow(QMainWindow):
                 if count else "Ready. Waiting for a machine to connect.", "good")
         self.machines_how.setText(f"Address:  stratum+tcp://{stratum.local_address()}:{s['port']}\n"
                                   "User name:  anything, or a Sterling address to pay\nPassword:  x")
-        fill(self.machines, [[m["name"] or "Unnamed", f"{speed(m['rate'])}/s" if m["rate"] else "Measuring",
+        fill(self.machines, [[m["name"] or "Unnamed", sterling.format_speed(m["rate"]) if m["rate"] else "Measuring",
                               f"{m['shares']:,}", f"{m['rejected']:,}",
                               time.strftime("%H:%M:%S", time.localtime(m["last"])) if m["last"] else "None yet"]
                              for m in s["machines"]])
@@ -863,7 +858,8 @@ class MainWindow(QMainWindow):
             w.setVisible(shown)
 
         rate = s["rate"]
-        self.rate.setText(speed(rate))
+        for w, text in zip((self.rate, self.rate_unit), sterling.format_speed(rate).split()):
+            w.setText(text)
         self.chart.add(rate)
         self.difficulty.setText(f"{s['difficulty']:,}")
         self.reward.setText(f"{s['reward']} {ticker}")
@@ -881,14 +877,14 @@ class MainWindow(QMainWindow):
 
         live = sum(state == "connected" for _, state in s["peers"])
         busy = [state for _, state in s["peers"] if state.startswith("downloading")]
-        self.side_mining.setText(f"Mining at {speed(rate)}/s" if rate else "Not mining")
+        self.side_mining.setText(f"Mining at {sterling.format_speed(rate)}" if rate else "Not mining")
         self.side_peers.setText("1 connection" if live == 1 else f"{live} connections")
         self.side_block.setText(busy[0].capitalize() if busy else f"Block {s['height']:,}")
         if sterling.ASIC_MINING:
             self.show_machines()
         network = s["network_rate"]
         self.network_rate.setText("Network speed: " + ("not enough blocks yet" if network is None
-                                                       else f"{speed(network)} hashes a second"))
+                                                       else sterling.format_speed(network)))
         self.network_note.setText(f"An estimate for all miners together, based on the last {sterling.SPEED_BLOCKS} blocks. "
                                   "It can be off by about a quarter, and takes a few minutes to catch up with changes.")
         self.supply.setText(f"Block {s['height']:,}. {s['supply']} {ticker} in existence. "
