@@ -8,12 +8,12 @@ from PySide6.QtGui import QGuiApplication
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, SPECPATH)
 import sterling
-import sterling_qt
+import qt_wallet
 
 app = QGuiApplication([])
 os.makedirs(os.path.join(SPECPATH, "build"), exist_ok=True)
 icon = os.path.join(SPECPATH, "build", "icon.ico" if os.name == "nt" else "icon.png")
-assert sterling_qt.make_icon().save(icon)
+assert qt_wallet.make_icon().save(icon)
 
 data = [(name, ".") for name in ("network.json", "seeds.txt", "wordlist.txt", "LICENSE")]
 skip = ["tkinter", "unittest", "pydoc", "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick"]

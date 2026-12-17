@@ -37,8 +37,10 @@ try:
 except ImportError:
     sys.exit("Missing a library. Run this first:  python -m pip install cryptography")
 
+import mining
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 # ---------------------------------------------------------------- network rules
 # network.json names the network and its launch. Changing it, or any rule below,
@@ -239,18 +241,6 @@ def header_prefix(block):
 
 def block_hash(block):
     return sha256d(header_prefix(block) + struct.pack(">Q", block["nonce"])).hex()
-
-
-def search_nonces(prefix, target, start, count):
-    """The mining loop: try nonces until the double SHA-256 is at or below the target."""
-    base = hashlib.sha256(prefix)
-    sha256, pack, goal = hashlib.sha256, struct.Struct(">Q").pack, target.to_bytes(32, "big")
-    for nonce in range(start, start + count):
-        attempt = base.copy()
-        attempt.update(pack(nonce))
-        if sha256(attempt.digest()).digest() <= goal:
-            return nonce
-    return None
 
 
 def adjust_target(target, seconds):
@@ -708,8 +698,10 @@ class Wallet:
 
 # ----------------------------------------------------------------------- miner
 class Miner(threading.Thread):
-    def __init__(self, chain, wallet, network, solo):
+    def __init__(self, chain, wallet, network, solo, cores=1):
         super().__init__(daemon=True)
+        self.set_cores(cores)
+        self.problem = None
         self.chain, self.wallet, self.network, self.solo = chain, wallet, network, solo
         self.wanted = threading.Event()
         self.rate = self.found = 0
@@ -724,34 +716,50 @@ class Miner(threading.Thread):
             return "Waiting to connect to the network."
         return None
 
+    def set_cores(self, count):
+        """Safe to call from any thread. The change takes effect within a moment."""
+        self.cores = max(1, min(int(count), mining.available_cores()))
+
     def run(self):
+        crew = mining.Crew()
         while True:
             if not self.wanted.is_set() or self.blocked():
                 self.rate = 0
+                crew.resize(0)
                 self.wanted.wait()
                 if self.blocked():
                     time.sleep(1)
                     continue
-            template = self.chain.make_template(self.wallet.address)
-            prefix, target = header_prefix(template), int(template["target"], 16)
-            nonce, began = secrets.randbits(52), time.time()
-            # A fresh template every few seconds picks up new payments and difficulty.
-            while (self.wanted.is_set() and self.chain.tip == template["prev"]
-                   and time.time() - began < 5):
-                t = time.perf_counter()
-                winner = search_nonces(prefix, target, nonce, 20_000)
-                if winner is None:
-                    speed = 20_000 / (time.perf_counter() - t)
-                    self.rate = 0.9 * self.rate + 0.1 * speed if self.rate else speed
-                    nonce += 20_000
-                    continue
-                template["nonce"] = winner
-                try:
-                    self.chain.add_block(template)
-                    self.found += 1
-                except Invalid as e:
-                    print("Mined block was rejected:", e, flush=True)
-                break
+            try:
+                self.mine_once(crew)
+                self.problem = None
+            except (EOFError, OSError) as e:
+                self.problem = "A mining process stopped. Trying again..."
+                print("Mining process problem:", e or type(e).__name__, flush=True)
+                self.rate = 0
+                crew.resize(0)
+                time.sleep(2)
+
+    def mine_once(self, crew):
+        """Work on one template until it's solved or out of date."""
+        cores = self.cores
+        crew.resize(cores)
+        template, began = self.chain.make_template(self.wallet.address), time.time()
+        crew.assign(header_prefix(template), int(template["target"], 16))
+        # A fresh template every few seconds picks up new payments and difficulty.
+        while (self.wanted.is_set() and self.cores == cores
+               and self.chain.tip == template["prev"] and time.time() - began < 5):
+            winner = crew.collect(0.1)
+            self.rate = crew.rate()
+            if winner is None:
+                continue
+            template["nonce"] = winner
+            try:
+                self.chain.add_block(template)
+                self.found += 1
+            except Invalid as e:
+                print("Mined block was rejected:", e, flush=True)
+            return
 
 
 # --------------------------------------------------------------------- network
@@ -1271,7 +1279,7 @@ class View:
             result = {
                 "name": NAME, "ticker": TICKER, "version": VERSION, "wallet": bool(wallet.address),
                 "height": chain.height, "blocks": blocks, "waiting": len(chain.mempool),
-                "mining": miner.wanted.is_set(), "blocked": miner.blocked(),
+                "mining": miner.wanted.is_set(), "blocked": miner.blocked() or miner.problem,
                 "rate": int(miner.rate), "found": miner.found, "maturity": MATURITY,
                 "difficulty": 2 ** 256 // (target + 1),
                 "reward": format_amount(block_reward(chain.height + 1)),
@@ -1449,6 +1457,7 @@ def main(argv=None):
     p.add_argument("--peer", action="append", default=[], metavar="HOST:PORT", help="extra node to connect to")
     p.add_argument("--server", action="store_true", help="public node only: no wallet, dashboard or mining")
     p.add_argument("--solo", action="store_true", help="allow mining with no other nodes connected")
+    p.add_argument("--cores", type=int, default=1, help="processor cores to mine with")
     p.add_argument("--lan", action="store_true", help="allow private addresses, for testing on a home network")
     p.add_argument("--no-browser", action="store_true", help="don't open the dashboard automatically")
     args = p.parse_args(argv)
@@ -1482,7 +1491,7 @@ def main(argv=None):
                       f"{len(network.book)} known nodes", flush=True)
                 time.sleep(600)
         wallet = Wallet(args.data)
-        miner = Miner(chain, wallet, network, args.solo)
+        miner = Miner(chain, wallet, network, args.solo, args.cores)
         miner.start()
         dashboard.RequestHandlerClass = dashboard_handler(chain, wallet, miner, network, args.port)
         url = f"http://127.0.0.1:{args.port}"

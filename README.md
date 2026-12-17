@@ -37,6 +37,8 @@ python3 sterling_qt.py
 
 Choose a password, write down your 12-word recovery phrase, then go to **Mining** and select **Start mining**. Keep the `app` folder next to the program, as it won't run without it.
 
+To mine faster, raise **Processor cores to use** on the same tab. The browser version uses one core unless you start it with, for example, `--cores 4`.
+
 ## Check your download
 
 Compare the file's SHA-256 checksum with the one on the Releases page.

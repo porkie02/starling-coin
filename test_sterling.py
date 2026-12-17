@@ -15,7 +15,7 @@ def solve(block):
     block["merkle"] = s.merkle_root(block["txs"])
     block["nonce"] = 0
     prefix, target = s.header_prefix(block), int(block["target"], 16)
-    while (nonce := s.search_nonces(prefix, target, block["nonce"], 50_000)) is None:
+    while (nonce := s.mining.search_nonces(prefix, target, block["nonce"], 50_000)) is None:
         block["nonce"] += 50_000
     block["nonce"] = nonce
     return block
@@ -268,6 +268,56 @@ class DifficultyTests(unittest.TestCase):
         self.assertAlmostEqual(average, 30, delta=2.5)
         _, average, total = run(target, 50_000_000, 600)    # 99% of the power leaves
         self.assertLess(total, 600 * 30 + 4 * 3600)
+
+
+class MiningTests(Base):
+    CHANGES = {**Base.CHANGES, "EASIEST_TARGET": 2 ** 240 - 1}
+
+    def wait_for(self, check, seconds=30):
+        end = time.time() + seconds
+        while not check():
+            self.assertLess(time.time(), end, "took too long")
+            time.sleep(0.05)
+
+    def test_several_processes_mine_valid_blocks(self):
+        crew = s.mining.Crew()
+        self.addCleanup(crew.resize, 0)
+        crew.resize(3)
+        for _ in range(5):
+            block = self.chain.make_template(self.alice.address)
+            crew.assign(s.header_prefix(block), int(block["target"], 16))
+            while (nonce := crew.collect(0.1)) is None:
+                pass
+            block["nonce"] = nonce
+            self.assertTrue(self.chain.add_block(block))
+        processes = [p for p, _ in crew.members]
+        self.assertEqual(len({p.pid for p in processes}), 3)
+        crew.resize(1)
+        self.assertEqual([p.is_alive() for p in processes], [True, False, False])
+        crew.resize(0)
+        self.assertFalse(any(p.is_alive() for p in processes))
+
+    def test_miner_changes_cores_stops_and_survives_a_crash(self):
+        import multiprocessing
+        from unittest import mock
+        with mock.patch.object(s.mining, "available_cores", lambda: 3):
+            miner = s.Miner(self.chain, self.alice, None, True, 99)
+            self.assertEqual(miner.cores, 3)
+            miner.set_cores(2)
+            self.addCleanup(miner.wanted.clear)
+            miner.wanted.set()
+            miner.start()
+            running = multiprocessing.active_children
+            self.wait_for(lambda: miner.found >= 3 and len(running()) == 2)
+            self.assertEqual(miner.found, self.chain.height)
+            miner.set_cores(3)
+            self.wait_for(lambda: len(running()) == 3)
+            running()[0].kill()
+            found = miner.found
+            self.wait_for(lambda: miner.found > found + 1 and len(running()) == 3)
+            miner.wanted.clear()
+            self.wait_for(lambda: not running())
+            self.wait_for(lambda: miner.rate == 0)
 
 
 class WalletTests(Base):
