@@ -1,12 +1,12 @@
-# Sterling test network
+# Starling Coin test network
 
-<img src="assets/starling.png" width="140" alt="Starling the Sterling bird">
+<img src="assets/starling.png" width="140" alt="Starling the bird">
 
 An experimental SHA-256 coin: node, wallet and miner in one small program.
 
-**This is a test.** The coins have no value and aren't linked to the pound. The network may be reset at any time. The code hasn't had an independent security audit, so don't buy, sell or rely on these coins.
+**Not connected with Starling Bank or any other company.**
 
-> **Rehearsal version.** There are no public servers yet. To mine on your own, start the wallet with `--solo`. To join someone's server, start it with `--peer ADDRESS:9444`.
+**This is a test.** The coins have no value. The network may be reset at any time. The code hasn't had an independent security audit, so don't buy, sell or rely on these coins.
 
 ## Get started
 
@@ -15,15 +15,15 @@ Download the file for your system from the project's Releases page and check it,
 **Windows 10 or 11 (64-bit)**
 
 1. Right-click the `windows-x64.zip` file, choose **Extract All**, and open the new folder.
-2. Open `sterling-qt.exe`.
+2. Open `starlingcoin-qt.exe`.
 3. Windows may warn that it doesn't recognise the app, because it isn't signed with a paid certificate. Only choose **More info**, then **Run anyway**, if your checksum matched.
 
 **Linux (64-bit Intel or AMD, from about 2019 onwards)**
 
 ```
 tar xzf *-linux-x64.tar.gz
-cd sterling-*/
-./sterling-qt
+cd starlingcoin-*/
+./starlingcoin-qt
 ```
 
 **Mac, or if you'd rather run the source code**
@@ -32,14 +32,16 @@ Install Python 3.9 or newer, unzip the `source.zip` file, open a terminal in tha
 
 ```
 python3 -m pip install cryptography PySide6-Essentials
-python3 sterling_qt.py
+python3 starlingcoin_qt.py
 ```
 
-`python3 sterling.py` runs the same wallet in your browser instead, and doesn't need PySide6.
+`python3 starlingcoin.py` runs the same wallet in your browser instead, and doesn't need PySide6.
 
 Choose a password, write down your 12-word recovery phrase, then go to **Mining** and select **Start mining**. Keep the `app` folder next to the program, as it won't run without it.
 
 To mine faster, raise **Processor cores to use** on the same tab. The browser version uses one core unless you start it with, for example, `--cores 4`.
+
+It finds other nodes by itself. If it stays on "Waiting to connect to the network", check your internet connection and your computer's clock. Only use `--solo` for private experiments, because the public network will reject a chain you mined alone.
 
 ## Check your download
 
@@ -57,7 +59,7 @@ If they don't match exactly, delete the file.
 - Nobody from this project will ever ask for your phrase or password.
 - Your keys are made on your computer and stored encrypted in a file called `wallet.json`. They're unlocked only while a payment is being signed.
 - Encryption can't protect you from malware that records your typing.
-- The 12 words use the standard BIP39 list, but other wallets can't open a Sterling wallet with them. Don't reuse a phrase from a wallet that holds real money.
+- The 12 words use the standard BIP39 list, but other wallets can't open a Starling Coin wallet with them. Don't reuse a phrase from a wallet that holds real money.
 
 ## Where your files are
 
@@ -76,15 +78,17 @@ In the app, **Help > About** shows the exact folder.
 | Mining | Double SHA-256 proof of work, on computers or Bitcoin mining machines |
 | Block time | About 30 seconds |
 | Difficulty | Adjusts every block, and falls while a block is overdue |
-| Reward | 50 STER, halving every 1,000,000 blocks |
-| Maximum supply | Just under 100 million STER |
+| Reward | 50 SBIRD, halving every 1,000,000 blocks |
+| Maximum supply | Just under 100 million SBIRD |
 | Premine | None |
 | Mined coins can be spent after | 100 confirmations, about 50 minutes |
 | Payments show as confirmed after | 6 confirmations, about 3 minutes |
 | Deepest rewrite a node accepts | 200 blocks, about 100 minutes |
 | Signed checkpoints | 20 blocks back, when the project has switched them on |
-| Smallest fee | 0.001 STER (each node can choose) |
+| Smallest fee | 0.001 SBIRD (each node can choose) |
 | Payments | Ed25519 signatures |
+
+Bitcoin mining machines are allowed, so the first hour brings a burst of quick blocks while the difficulty catches up. Whoever has the fastest machine then will get most of those coins.
 
 `network.json` holds the launch time and the hash of a Bitcoin block from launch day. It shows that nobody could have mined this chain before that Bitcoin block existed.
 
@@ -98,7 +102,7 @@ sudo bash setup-server.sh
 
 On a fresh rented server, add `--firewall` to block every other incoming port except SSH. Leave it off if the server does anything else.
 
-On other systems, run `sterlingd`, or start the wallet with `--share`. At home, also forward port 9444 on your router. Sharing exposes blocks and payments, never your wallet.
+On other systems, run `starlingcoind`, or start the wallet with `--share`. At home, also forward port 9444 on your router. Sharing exposes blocks and payments, never your wallet.
 
 ## Mining machines
 
@@ -106,9 +110,9 @@ SHA-256 machines, such as a Bitaxe or an Antminer, can mine if the network allow
 
 1. In the wallet, open **Machines** and select **Let machines connect**. Allow it on private networks if Windows asks.
 2. In the machine's pool settings, enter the address shown, such as `stratum+tcp://192.168.1.20:3333`.
-3. For the user name, enter any name, such as `garage`, and the coins go to this wallet. If you enter a Sterling address instead, they go to **that** wallet. Use `ADDRESS.garage` to do both. For the password, enter `x`.
+3. For the user name, enter any name, such as `garage`, and the coins go to this wallet. If you enter a Starling Coin address instead, they go to **that** wallet. Use `ADDRESS.garage` to do both. For the password, enter `x`.
 
-On a server, run `sterlingd --stratum`, and use a Sterling address as the user name.
+On a server, run `starlingcoind --stratum`, and use a Starling Coin address as the user name.
 
 **Use a separate data folder to experiment**, with `--data asic-test --solo`. A machine is far faster than a computer, so it finds hundreds of blocks in the first half hour while the difficulty catches up. If it then leaves, an ordinary computer can wait hours for its next block.
 
@@ -139,5 +143,5 @@ Please report it privately through the **Security** tab on the project's GitHub 
 ## Check the code
 
 ```
-python -m unittest -v test_sterling
+python -m unittest -v test_starlingcoin
 ```

@@ -1,6 +1,6 @@
 """Lets SHA-256 mining machines (ASICs) mine on this node, using the Stratum protocol.
 
-Machines only understand Bitcoin's 80-byte block header, so Sterling accepts one as proof of
+Machines only understand Bitcoin's 80-byte block header, so Starling Coin accepts one as proof of
 work. Our own header is hashed, and that hash goes where Bitcoin puts the previous block's
 hash. The proof therefore commits to everything in our block, and can't be reused elsewhere.
 
@@ -17,7 +17,7 @@ import struct
 import threading
 import time
 
-import sterling
+import starlingcoin
 
 DEFAULT_PORT = 3333
 EASIEST_SHARE = 0xFFFF << 208           # "difficulty 1": about 4.3 billion hashes
@@ -46,7 +46,7 @@ def compact(target):
 def coinbase_parts(height, seal):
     """A well-formed Bitcoin-style transaction, split where the machine adds its own bytes."""
     tall = height.to_bytes(height.bit_length() // 8 + 1, "little")
-    tag = b"/Sterling/"
+    tag = b"/Starling Coin/"
     script = bytes([len(tall)]) + tall + bytes([len(tag)]) + tag + b"\x08"
     first = (struct.pack("<I", 1) + b"\x01" + bytes(32) + b"\xff" * 4
              + bytes([len(script) + 8]) + script)
@@ -64,7 +64,7 @@ class Job:
     def __init__(self, number, block, height, difficulty):
         self.id, self.block, self.made = f"{number:x}", block, time.time()
         self.difficulty, self.seen = difficulty, set()
-        self.seal = sterling.seal(block)
+        self.seal = starlingcoin.seal(block)
         self.target = int(block["target"], 16)
         self.first, self.last = coinbase_parts(height, self.seal)
 
@@ -117,7 +117,7 @@ class Machine(socketserver.StreamRequestHandler):
     def answer(self, line):
         number = None
         try:
-            request = sterling.parse_json(line)
+            request = starlingcoin.parse_json(line)
             number, method, params = request.get("id"), request["method"], request.get("params") or []
             action = getattr(self, "on_" + method.removeprefix("mining.").replace(".", "_"), None)
             if not method.startswith("mining.") or not action:
@@ -128,7 +128,7 @@ class Machine(socketserver.StreamRequestHandler):
         except Refused as e:
             self.junk += 1
             self.send({"id": number, "result": None, "error": [e.code, str(e), None]})
-        except (sterling.Invalid, KeyError, IndexError, TypeError, ValueError, AttributeError, struct.error):
+        except (starlingcoin.Invalid, KeyError, IndexError, TypeError, ValueError, AttributeError, struct.error):
             self.junk += 1
             self.send({"id": number, "result": None, "error": [20, "Malformed request", None]})
 
@@ -154,11 +154,11 @@ class Machine(socketserver.StreamRequestHandler):
         """The user name can be an address to pay. Otherwise coins go to this wallet."""
         user, password = str(params[0]), str(params[1]) if len(params) > 1 else ""
         payee = user.split(".")[0].strip()
-        address = payee if sterling.is_address(payee) else self.hub.address()
+        address = payee if starlingcoin.is_address(payee) else self.hub.address()
         if payee.startswith("ST") and len(payee) > 40 and address != payee:
-            raise Refused(24, "That Sterling address isn't valid")
+            raise Refused(24, "That Starling Coin address isn't valid")
         if not address:
-            raise Refused(24, "Use a Sterling address as the user name")
+            raise Refused(24, "Use a Starling Coin address as the user name")
         for part in password.split(","):
             if part.strip().startswith("d="):
                 self.set_difficulty(float(part.strip()[2:]))
@@ -186,17 +186,17 @@ class Machine(socketserver.StreamRequestHandler):
         try:
             if not job or job.block["prev"] != self.hub.chain.tip:
                 raise Refused(21, "Stale: a new block has been found")
-            if not (sterling.is_hex(extra2, 8) and sterling.is_hex(when, 8) and sterling.is_hex(nonce, 8)):
+            if not (starlingcoin.is_hex(extra2, 8) and starlingcoin.is_hex(when, 8) and starlingcoin.is_hex(nonce, 8)):
                 raise Refused(20, "Malformed share")
             version = 0x20000000
             if len(params) > 5 and self.mask:
                 version = version & ~self.mask | int(params[5], 16) & self.mask
-            root = sterling.sha256d(job.first + bytes.fromhex(self.extra + extra2) + job.last)
+            root = starlingcoin.sha256d(job.first + bytes.fromhex(self.extra + extra2) + job.last)
             proof = (struct.pack("<I", version) + root + bytes.fromhex(when)[::-1]
                      + struct.pack("<I", compact(job.target)) + bytes.fromhex(nonce)[::-1]).hex()
             if proof in job.seen:
                 raise Refused(22, "Duplicate share")
-            value = int(sterling.proof_hash(job.seal, proof), 16)
+            value = int(starlingcoin.proof_hash(job.seal, proof), 16)
             if value > max(EASIEST_SHARE / job.difficulty, job.target):
                 raise Refused(23, "Share is too easy")
         except Refused as e:
@@ -239,7 +239,7 @@ class Machine(socketserver.StreamRequestHandler):
 
 class Listener(socketserver.ThreadingTCPServer):
     daemon_threads = True
-    allow_reuse_address = sterling.os.name != "nt"
+    allow_reuse_address = starlingcoin.os.name != "nt"
 
     def verify_request(self, request, client_address):
         address = ipaddress.ip_address(client_address[0])
@@ -330,7 +330,7 @@ class Stratum:
             if self.chain.add_block(block):
                 self.found += 1
                 print(f"{machine.name or 'A mining machine'} found block {self.chain.height:,}.", flush=True)
-        except sterling.Invalid as e:
+        except starlingcoin.Invalid as e:
             print("A machine's block was rejected:", e, flush=True)
 
     def status(self):

@@ -1,4 +1,4 @@
-"""Starling the Sterling bird: the wallet's mascot and icon, drawn in code."""
+"""Starling the bird: the wallet's mascot and icon, drawn in code."""
 import math
 import struct
 
@@ -33,7 +33,7 @@ def star(x, y, size):
 
 
 def starling(p, small, tile=True):
-    """Starling the Sterling bird, on a 256 by 256 grid. `small` leaves out fine detail."""
+    """Starling the bird, on a 256 by 256 grid. `small` leaves out fine detail."""
     ink = QColor("#2a1a55")
     p.setPen(Qt.NoPen)
     if tile:

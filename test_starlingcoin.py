@@ -1,4 +1,4 @@
-"""Checks for the test network. Run with:  python -m unittest -v test_sterling"""
+"""Checks for the test network. Run with:  python -m unittest -v test_starlingcoin"""
 import copy
 import http.client
 import json
@@ -9,7 +9,7 @@ import time
 import unittest
 
 import checkpoint
-import sterling as s
+import starlingcoin as s
 import stratum
 
 

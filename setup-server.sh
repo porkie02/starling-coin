@@ -19,7 +19,7 @@ SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 [ "$(id -u)" -eq 0 ] || { echo "Please run this with sudo."; exit 1; }
 command -v apt-get >/dev/null || { echo "This script is for Ubuntu or Debian."; exit 1; }
-for file in sterling.py mining.py stratum.py network.json seeds.txt wordlist.txt; do
+for file in starlingcoin.py mining.py stratum.py network.json seeds.txt wordlist.txt; do
   [ -f "$SOURCE/$file" ] || { echo "Missing $file. Run this from the unzipped release."; exit 1; }
 done
 
@@ -30,25 +30,25 @@ apt-get install -y -q python3 python3-cryptography
 if [ "$FIREWALL" = yes ]; then apt-get install -y -q ufw unattended-upgrades; fi
 
 echo "Installing the node..."
-id sterling >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin sterling
-install -d -o root -g root -m 755 /opt/sterling
-for file in sterling.py mining.py stratum.py network.json seeds.txt wordlist.txt; do
-  install -o root -g root -m 644 "$SOURCE/$file" "/opt/sterling/$file"
+id starlingcoin >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin starlingcoin
+install -d -o root -g root -m 755 /opt/starlingcoin
+for file in starlingcoin.py mining.py stratum.py network.json seeds.txt wordlist.txt; do
+  install -o root -g root -m 644 "$SOURCE/$file" "/opt/starlingcoin/$file"
 done
 
-cat > /etc/systemd/system/sterling.service <<UNIT
+cat > /etc/systemd/system/starlingcoin.service <<UNIT
 [Unit]
-Description=Sterling test network node
+Description=Starling Coin test network node
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=sterling
-ExecStart=/usr/bin/python3 /opt/sterling/sterling.py --server --p2p-port $PORT --data /var/lib/sterling
+User=starlingcoin
+ExecStart=/usr/bin/python3 /opt/starlingcoin/starlingcoin.py --server --p2p-port $PORT --data /var/lib/starlingcoin
 KillSignal=SIGINT
 Restart=always
 RestartSec=5
-StateDirectory=sterling
+StateDirectory=starlingcoin
 StateDirectoryMode=0700
 MemoryMax=80%
 TasksMax=300
@@ -88,11 +88,16 @@ else
   echo "Leaving your firewall settings alone."
 fi
 
+if systemctl cat sterling.service >/dev/null 2>&1; then
+  echo "Stopping the old Sterling node, which used the same port. Its files are kept."
+  systemctl disable --now sterling
+fi
+
 systemctl daemon-reload
-systemctl enable sterling
-systemctl restart sterling
+systemctl enable starlingcoin
+systemctl restart starlingcoin
 sleep 3
-systemctl --no-pager --lines=5 status sterling
+systemctl --no-pager --lines=5 status starlingcoin
 echo
 echo "Done. Check it from your own computer by opening:  http://YOUR-SERVER-IP:$PORT/p2p/info"
-echo "Watch the log with:  journalctl -u sterling -f"
+echo "Watch the log with:  journalctl -u starlingcoin -f"

@@ -13,17 +13,17 @@ import subprocess
 import sys
 import tarfile
 
-import sterling
+import starlingcoin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def main():
     os.chdir(HERE)
-    name, work = f"sterling-{sterling.VERSION}", os.path.join(HERE, "build")
+    name, work = f"starlingcoin-{starlingcoin.VERSION}", os.path.join(HERE, "build")
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "ERROR",
                     "--distpath", os.path.join(work, "out"), "--workpath", os.path.join(work, "tmp"),
-                    "sterling.spec"], check=True)
+                    "starlingcoin.spec"], check=True)
     folder = os.path.join(work, "out", name)
     for source, target in (("README.md", "README.txt"), ("LICENSE", "LICENSE.txt"),
                            ("THIRD-PARTY.txt", "THIRD-PARTY.txt")):

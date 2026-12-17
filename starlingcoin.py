@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Sterling public test network: node, wallet and SHA-256 miner.
+Starling Coin public test network: node, wallet and SHA-256 miner.
 
 TEST SOFTWARE. Test coins have no value, the network may be reset at any time, and
 this code has not had an independent security audit.
 
-Run:  python sterling.py        Help:  python sterling.py --help
+Run:  python starlingcoin.py        Help:  python starlingcoin.py --help
 """
 import argparse
 import functools
@@ -42,7 +42,7 @@ except ImportError:
 import mining
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "0.8.2"
+VERSION = "0.9.0"
 
 # ---------------------------------------------------------------- network rules
 # network.json names the network and its launch. Changing it, or any rule below,
@@ -54,6 +54,7 @@ TICKER = CONFIG["ticker"]
 NETWORK = CONFIG["network"]
 LAUNCH_TIME = CONFIG["launch_time"]     # no block may be dated before this
 
+DISCLAIMER = "Not connected with Starling Bank or any other company."
 # Public half of the project's checkpoint key, or "" for none. See "Checkpoints" below.
 CHECKPOINT_KEY = CONFIG.get("checkpoint_key", "")
 # Whether blocks may be mined by Bitcoin mining machines. Every node must use the same setting.
@@ -778,6 +779,7 @@ def entropy_from_phrase(phrase):
 
 
 def key_from_entropy(entropy):
+    # These words date from an earlier name. Changing them would change everyone's address.
     seed = hashlib.pbkdf2_hmac("sha512", phrase_from_entropy(entropy).encode(), b"mnemonic", 2048)
     secret = hmac.new(b"sterling ed25519 key 1", seed, hashlib.sha512).digest()[:32]
     return Ed25519PrivateKey.from_private_bytes(secret)
@@ -1107,7 +1109,7 @@ class Network:
     def call(self, peer, path, data=None, timeout=10):
         request = urllib.request.Request(
             f"http://{peer}{path}", None if data is None else canonical(data),
-            {"Content-Type": "application/json", "User-Agent": f"sterling/{VERSION}"})
+            {"Content-Type": "application/json", "User-Agent": f"starlingcoin/{VERSION}"})
         deadline = time.time() + REQUEST_SECONDS
         limit = MAX_BODY if path in ("/p2p/blocks", "/p2p/pool", "/p2p/txs") else SMALL_BODY
         try:
@@ -1356,7 +1358,7 @@ class Server(ThreadingHTTPServer):
 
 class JsonHandler(BaseHTTPRequestHandler):
     timeout = 15
-    server_version, sys_version = "sterling", ""
+    server_version, sys_version = "starlingcoin", ""
     body_read = False
 
     def log_message(self, *args):
@@ -1639,8 +1641,8 @@ def dashboard_handler(chain, wallet, miner, network, port):
 
 PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Wallet</title><style>
-:root{color-scheme:light dark;--bg:#eef2f1;--card:#fff;--ink:#12262b;--soft:#566b70;--line:#d5dedc;--main:#0b5c63;--on:#fff;--good:#1b7a43;--bad:#b3261e;--note:#fff3d1;--noteink:#4d3b00}
-@media(prefers-color-scheme:dark){:root{--bg:#0d1618;--card:#152225;--ink:#e6efee;--soft:#9db0b2;--line:#2a3b3f;--main:#6cc5cb;--on:#08272a;--good:#74d399;--bad:#ff9b92;--note:#3a3010;--noteink:#ffe7a3}}
+:root{color-scheme:light dark;--bg:#f2f5fb;--card:#fff;--ink:#14213d;--soft:#52617f;--line:#cfd8ea;--main:#1f3f8f;--on:#fff;--good:#1b7a43;--bad:#b3261e;--note:#fff3d1;--noteink:#4d3b00}
+@media(prefers-color-scheme:dark){:root{--bg:#14203a;--card:#1d2c4d;--ink:#f2f5fb;--soft:#aebbd6;--line:#3a4d78;--main:#ffd24a;--on:#1a2340;--good:#74d399;--bad:#ff9b92;--note:#3a3010;--noteink:#ffe7a3}}
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
 main{max-width:1040px;margin:auto;padding:24px 16px 48px}h1{font-size:24px;margin:0 0 12px}h2{font-size:17px;margin:0 0 12px}.soft{color:var(--soft);font-size:14px}
 .banner{background:var(--note);color:var(--noteink);border-radius:8px;padding:10px 14px;margin:0 0 16px;font-size:15px}
@@ -1657,7 +1659,7 @@ td button{padding:2px 10px;font-size:14px}pre{margin:12px 0 0;padding:12px;backg
 .msg{min-height:24px;margin:10px 0 0;font-size:14px;overflow-wrap:anywhere}.good{color:var(--good)}.bad{color:var(--bad)}
 ol.words{columns:3;padding-left:28px;margin:16px 0;font-size:18px;line-height:1.9}@media(max-width:520px){ol.words{columns:2}}summary{cursor:pointer;color:var(--main);font-weight:600}details{margin-top:16px}ul{padding-left:20px;margin:8px 0 0}
 </style></head><body><main><h1 id="title"></h1>
-<p class="banner">Test network. These coins have no value, and the network may be reset at any time.</p>
+<p class="banner">Test network. These coins have no value, and the network may be reset at any time. Not connected with Starling Bank or any other company.</p>
 <div class="grid" id="setup" hidden>
 <section id="s-new"><h2>Create a wallet</h2><form id="f-new"><label>Choose a password (10 characters or more)<input id="n1" type="password" autocomplete="new-password" required minlength="10"></label>
 <label>Type it again<input id="n2" type="password" autocomplete="new-password" required></label><button>Create wallet</button><p class="msg" id="m-new" role="status"></p></form></section>
@@ -1799,5 +1801,5 @@ def main(argv=None):
 
 if __name__ == "__main__":
     # stratum.py imports this file. Without this it would get a second, separate copy.
-    sys.modules["sterling"] = sys.modules["__main__"]
+    sys.modules["starlingcoin"] = sys.modules["__main__"]
     main()

@@ -15,8 +15,8 @@ import secrets
 import sys
 import time
 
-import sterling
-from sterling import AESGCM, Ed25519PrivateKey, Invalid, InvalidTag
+import starlingcoin
+from starlingcoin import AESGCM, Ed25519PrivateKey, Invalid, InvalidTag
 
 PURPOSE = b"sterling checkpoint key"
 
@@ -27,9 +27,9 @@ def new_key(path, password):
     if len(password) < 12:
         raise Invalid("Choose a password with at least 12 characters.")
     secret, salt, nonce = secrets.token_bytes(32), secrets.token_bytes(16), secrets.token_bytes(12)
-    public = sterling.public_hex(Ed25519PrivateKey.from_private_bytes(secret))
-    sealed = AESGCM(sterling.Wallet._lock_key(password, salt)).encrypt(nonce, secret, PURPOSE)
-    sterling.write_private(path, json.dumps({"public": public, "salt": salt.hex(), "nonce": nonce.hex(),
+    public = starlingcoin.public_hex(Ed25519PrivateKey.from_private_bytes(secret))
+    sealed = AESGCM(starlingcoin.Wallet._lock_key(password, salt)).encrypt(nonce, secret, PURPOSE)
+    starlingcoin.write_private(path, json.dumps({"public": public, "salt": salt.hex(), "nonce": nonce.hex(),
                                              "sealed": sealed.hex()}, indent=1).encode())
     return public
 
@@ -38,7 +38,7 @@ def open_key(path, password):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     try:
-        secret = AESGCM(sterling.Wallet._lock_key(password, bytes.fromhex(data["salt"]))).decrypt(
+        secret = AESGCM(starlingcoin.Wallet._lock_key(password, bytes.fromhex(data["salt"]))).decrypt(
             bytes.fromhex(data["nonce"]), bytes.fromhex(data["sealed"]), PURPOSE)
     except InvalidTag:
         raise Invalid("That password isn't right.") from None
@@ -46,14 +46,14 @@ def open_key(path, password):
 
 
 def sign(key, height, h):
-    return {"height": height, "hash": h, "sig": key.sign(sterling.checkpoint_bytes(height, h)).hex()}
+    return {"height": height, "hash": h, "sig": key.sign(starlingcoin.checkpoint_bytes(height, h)).hex()}
 
 
 def sign_once(key, nodes, last, call):
     """Sign the newest settled block, but only if every node agrees on it.
 
     Returns (height signed or the last one, a message to show)."""
-    genesis = sterling.block_hash(sterling.make_genesis())
+    genesis = starlingcoin.block_hash(starlingcoin.make_genesis())
     infos = [call(node, "/p2p/info") for node in nodes]
     if any(info["genesis"] != genesis for info in infos):
         raise Invalid("A node is on a different network.")
@@ -61,11 +61,11 @@ def sign_once(key, nodes, last, call):
         raise Invalid("A node is too old for checkpoints. Update it to 0.7.0 or later.")
     settled = [info["settled"] for info in infos]
     if not all(settled):
-        return last, f"Waiting for the chain to reach block {sterling.SETTLED_DEPTH + 1}."
+        return last, f"Waiting for the chain to reach block {starlingcoin.SETTLED_DEPTH + 1}."
     if any(s != settled[0] for s in settled):
         return last, "The nodes don't agree yet, so nothing was signed."
     height, h = settled[0]
-    if not sterling.is_int(height, 1, 2 ** 53) or not sterling.is_hex(h, 64):
+    if not starlingcoin.is_int(height, 1, 2 ** 53) or not starlingcoin.is_hex(h, 64):
         raise Invalid("A node sent a malformed reply.")
     if height <= last:
         return last, None
@@ -95,17 +95,17 @@ def main():
             return
         if not a.node:
             p.error("add --node with the address of a node you run")
-        nodes = [sterling.join_peer(*sterling.split_peer(n)) for n in a.node]
+        nodes = [starlingcoin.join_peer(*starlingcoin.split_peer(n)) for n in a.node]
         key = open_key(a.key, getpass.getpass("Checkpoint key password: "))
-        if sterling.public_hex(key) != sterling.CHECKPOINT_KEY:
+        if starlingcoin.public_hex(key) != starlingcoin.CHECKPOINT_KEY:
             raise Invalid("This key doesn't match the checkpoint_key in network.json.")
     except (Invalid, ValueError, OSError) as e:
         sys.exit(str(e))
-    network, last = sterling.Network(sterling.Chain()), 0
+    network, last = starlingcoin.Network(starlingcoin.Chain()), 0
     while True:
         try:
             last, message = sign_once(key, nodes, last, network.call)
-        except (Invalid, OSError, KeyError, TypeError, sterling.Busy) as e:
+        except (Invalid, OSError, KeyError, TypeError, starlingcoin.Busy) as e:
             message = f"Couldn't sign: {e or type(e).__name__}"
         if message:
             print(time.strftime("%H:%M"), message, flush=True)

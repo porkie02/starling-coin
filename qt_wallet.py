@@ -17,20 +17,20 @@ from PySide6.QtWidgets import (
 
 import mascot
 import mining
-import sterling
+import starlingcoin
 import stratum
 
-TITLE = f"{sterling.NAME} test network"
+TITLE = f"{starlingcoin.NAME} test network"
 NOTICE = "Test network: these coins have no value, and the network may be reset at any time."
 
-# Starling's own colours: night purple, sea green for actions, gold for coins that aren't ready.
+# Night blue with the yellow from Starling's icon, and coral for coins that aren't ready.
 THEMES = {
-    "dark": {"back": "#211b3a", "side": "#18132c", "raise": "#302850", "line": "#4a4070",
-             "text": "#f3f0fb", "soft": "#b9b0d6", "main": "#4fe0c0", "on": "#10262b",
-             "hover": "#86ecd5", "gold": "#ffcf4a", "warn": "#ffcf4a", "bad": "#ff9f9f", "good": "#7ee8a8"},
-    "light": {"back": "#faf9fe", "side": "#ebe7f8", "raise": "#ffffff", "line": "#c6bee0",
-              "text": "#1f1640", "soft": "#5c5280", "main": "#5a2fb4", "on": "#ffffff",
-              "hover": "#6f45c9", "gold": "#e09a00", "warn": "#7d5200", "bad": "#b3261e", "good": "#1b7a43"},
+    "dark": {"back": "#16223d", "side": "#0f182c", "raise": "#233459", "line": "#3d517d",
+             "text": "#f3f6fc", "soft": "#b0bdd8", "main": "#ffd24a", "on": "#1a2340",
+             "hover": "#ffe183", "gold": "#ff9b70", "warn": "#ffd24a", "bad": "#ffa3a3", "good": "#8be3a9"},
+    "light": {"back": "#f7f9fd", "side": "#e4eaf6", "raise": "#ffffff", "line": "#bcc8df",
+              "text": "#14213d", "soft": "#52617f", "main": "#1f3f8f", "on": "#ffffff",
+              "hover": "#2c54b4", "gold": "#d9602b", "warn": "#7d5200", "bad": "#b3261e", "good": "#1b7a43"},
 }
 theme = dict(THEMES["dark"])            # shared by the style sheet and the hand-drawn parts
 
@@ -110,7 +110,7 @@ def bird(size, tile=True):
     picture.setDevicePixelRatio(2)
     w.setPixmap(picture)
     w.setFixedSize(size, size)
-    w.setAccessibleName("Starling the Sterling bird")
+    w.setAccessibleName("Starling the bird")
     return w
 
 
@@ -125,7 +125,7 @@ def load_settings(folder):
 
 def save_settings(folder, settings):
     try:
-        sterling.write_private(os.path.join(folder, "settings.json"), json.dumps(settings).encode())
+        starlingcoin.write_private(os.path.join(folder, "settings.json"), json.dumps(settings).encode())
     except OSError:
         pass                            # only a preference, so not worth interrupting for
 
@@ -142,7 +142,7 @@ class Tasks(QObject):
         def go():
             try:
                 value, callback = work(), done
-            except sterling.Invalid as e:
+            except starlingcoin.Invalid as e:
                 value, callback = str(e), failed
             except Exception as e:
                 value, callback = f"Something went wrong: {e}", failed
@@ -311,7 +311,7 @@ class MaturityTrack(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        steps = sterling.MATURITY - 1
+        steps = starlingcoin.MATURITY - 1
         pitch = self.width() / steps
         for i in range(steps):
             mine = i + 1 in self.checks
@@ -377,7 +377,7 @@ class SetupDialog(QDialog):
         top.addWidget(bird(64))
         top.addWidget(self.title, 1)
         layout.addLayout(top)
-        notice = label(NOTICE)
+        notice = label(f"{NOTICE} {starlingcoin.DISCLAIMER}")
         notice.setObjectName("notice")
         layout.addWidget(notice)
         layout.addSpacing(6)
@@ -521,17 +521,17 @@ class MainWindow(QMainWindow):
         self.stratum = stratum.Stratum(chain, lambda: wallet.address, miner.blocked)
         self.chain, self.wallet, self.miner, self.network = chain, wallet, miner, network
         self.folder, self.tasks = folder, tasks
-        self.view = sterling.View(chain, wallet, miner, network, rows=500)
+        self.view = starlingcoin.View(chain, wallet, miner, network, rows=500)
         self.setWindowTitle(TITLE)
         self.setMinimumSize(880, 620)
         self.resize(1040, 700)
 
         side, menu = QFrame(), QVBoxLayout()
         side.setObjectName("side")
-        side.setFixedWidth(212)
+        side.setFixedWidth(220)
         menu.setContentsMargins(14, 20, 14, 18)
         menu.setSpacing(4)
-        name = label(sterling.NAME)
+        name = label(starlingcoin.NAME)
         name.setObjectName("brand")
         brand = QHBoxLayout()
         brand.setContentsMargins(8, 0, 0, 0)
@@ -546,7 +546,7 @@ class MainWindow(QMainWindow):
                 ("Overview", self.build_overview), ("Send", self.build_send),
                 ("Receive", self.build_receive), ("Transactions", self.build_activity),
                 ("Mining", self.build_mining),
-                *([("Machines", self.build_machines)] if sterling.ASIC_MINING else []),
+                *([("Machines", self.build_machines)] if starlingcoin.ASIC_MINING else []),
                 ("Network", self.build_network), ("Settings", self.build_settings))):
             page, box = QWidget(), QVBoxLayout()
             page.setObjectName("page")
@@ -604,7 +604,7 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         row.setSpacing(10)
         row.addWidget(self.balance, 0, Qt.AlignBottom)
-        row.addWidget(label(sterling.TICKER, "unit"), 0, Qt.AlignBottom)
+        row.addWidget(label(starlingcoin.TICKER, "unit"), 0, Qt.AlignBottom)
         row.addStretch()
         box.addLayout(row)
         box.addSpacing(10)
@@ -645,7 +645,7 @@ class MainWindow(QMainWindow):
         field(inner, "Pay to", self.to)
         pair = QHBoxLayout()
         pair.setSpacing(14)
-        for text, w in ((f"Amount ({sterling.TICKER})", self.amount), (f"Miner fee ({sterling.TICKER})", self.fee)):
+        for text, w in ((f"Amount ({starlingcoin.TICKER})", self.amount), (f"Miner fee ({starlingcoin.TICKER})", self.fee)):
             column = QVBoxLayout()
             column.setSpacing(6)
             field(column, text, w)
@@ -787,11 +787,11 @@ class MainWindow(QMainWindow):
                 if count else "Ready. Waiting for a machine to connect.", "good")
         self.machines_how.setText(f"Address:  stratum+tcp://{stratum.local_address()}:{s['port']}\n"
                                   "User name:  any name, such as garage. Coins go to this wallet.\nPassword:  x\n"
-                                  "To pay a different wallet, use its Sterling address as the user name.")
+                                  "To pay a different wallet, use its Starling Coin address as the user name.")
         away = [m["name"] for m in s["machines"] if m["address"] != self.wallet.address]
         say(self.machines_warning, f"{', '.join(away)} is mining for a different wallet, so its coins won't appear here. "
             "To change that, set its user name to a simple name such as garage." if away else "", "bad")
-        fill(self.machines, [[m["name"], "This wallet" if m["address"] == self.wallet.address else m["address"], sterling.format_speed(m["rate"]) if m["rate"] else "Measuring",
+        fill(self.machines, [[m["name"], "This wallet" if m["address"] == self.wallet.address else m["address"], starlingcoin.format_speed(m["rate"]) if m["rate"] else "Measuring",
                               f"{m['shares']:,}", f"{m['late']:,}", f"{m['rejected']:,}",
                               time.strftime("%H:%M:%S", time.localtime(m["last"])) if m["last"] else "None yet"]
                              for m in s["machines"]])
@@ -826,8 +826,9 @@ class MainWindow(QMainWindow):
                 "A copy of the wallet file also works, but only with its password.",
                 button("Show recovery phrase", self.show_phrase), button("Save wallet file", self.save_copy))
         box.addWidget(label("About", "head"))
-        box.addWidget(label(f"{TITLE} {sterling.VERSION}. Test software with no independent security audit.\n"
-                            f"Network: {sterling.NETWORK}\nYour files: {os.path.abspath(self.folder)}\n"
+        box.addWidget(label(f"{TITLE} {starlingcoin.VERSION}. Test software with no independent security audit.\n"
+                            f"Network: {starlingcoin.NETWORK}\nYour files: {os.path.abspath(self.folder)}\n"
+                            f"{starlingcoin.DISCLAIMER}\n"
                             "Uses Qt and PySide6 under the LGPL v3.", select=True))
         self.settings_message = label()
         box.addWidget(self.settings_message)
@@ -851,11 +852,11 @@ class MainWindow(QMainWindow):
         self.maturing.setText(f"{s['maturing']} {ticker} still maturing" if track else "Nothing maturing")
         self.track.show_checks(track)
         if track:
-            left = sterling.MATURITY - max(track)
+            left = starlingcoin.MATURITY - max(track)
             self.next_ready.setText(f"Next {s['next_amount']} {ticker} ready in {left} {'block' if left == 1 else 'blocks'}, "
-                                    f"about {in_words(left * sterling.BLOCK_SECONDS)} of mining.")
+                                    f"about {in_words(left * starlingcoin.BLOCK_SECONDS)} of mining.")
         else:
-            self.next_ready.setText(f"Mined coins can be spent after {sterling.MATURITY} blocks.")
+            self.next_ready.setText(f"Mined coins can be spent after {starlingcoin.MATURITY} blocks.")
         if self.address.text() != s["address"]:
             self.address.setText(s["address"])
             self.address.setCursorPosition(0)
@@ -867,7 +868,7 @@ class MainWindow(QMainWindow):
             w.setVisible(shown)
 
         rate = s["rate"]
-        for w, text in zip((self.rate, self.rate_unit), sterling.format_speed(rate).split()):
+        for w, text in zip((self.rate, self.rate_unit), starlingcoin.format_speed(rate).split()):
             w.setText(text)
         self.chart.add(rate)
         self.difficulty.setText(f"{s['difficulty']:,}")
@@ -886,15 +887,15 @@ class MainWindow(QMainWindow):
 
         live = sum(state == "connected" for _, state in s["peers"])
         busy = [state for _, state in s["peers"] if state.startswith("downloading")]
-        self.side_mining.setText(f"Mining at {sterling.format_speed(rate)}" if rate else "Not mining")
+        self.side_mining.setText(f"Mining at {starlingcoin.format_speed(rate)}" if rate else "Not mining")
         self.side_peers.setText("1 connection" if live == 1 else f"{live} connections")
         self.side_block.setText(busy[0].capitalize() if busy else f"Block {s['height']:,}")
-        if sterling.ASIC_MINING:
+        if starlingcoin.ASIC_MINING:
             self.show_machines()
         network = s["network_rate"]
         self.network_rate.setText("Network speed: " + ("not enough blocks yet" if network is None
-                                                       else sterling.format_speed(network)))
-        self.network_note.setText(f"An estimate for all miners together, based on the last {sterling.SPEED_BLOCKS} blocks. "
+                                                       else starlingcoin.format_speed(network)))
+        self.network_note.setText(f"An estimate for all miners together, based on the last {starlingcoin.SPEED_BLOCKS} blocks. "
                                   "It can be off by about a quarter, and takes a few minutes to catch up with changes.")
         self.supply.setText(f"Block {s['height']:,}. {s['supply']} {ticker} in existence. "
                             f"Payments waiting: {s['waiting']}."
@@ -910,13 +911,13 @@ class MainWindow(QMainWindow):
             return
         to, amount, fee, password = (w.text() for w in (self.to, self.amount, self.fee, self.password))
         try:                            # check before asking, so typing mistakes show up first
-            if not sterling.is_address(to.strip()):
-                raise sterling.Invalid("That address isn't valid. Check for a typo.")
-            units, fee_units = sterling.parse_amount(amount), sterling.parse_amount(fee)
-        except sterling.Invalid as e:
+            if not starlingcoin.is_address(to.strip()):
+                raise starlingcoin.Invalid("That address isn't valid. Check for a typo.")
+            units, fee_units = starlingcoin.parse_amount(amount), starlingcoin.parse_amount(fee)
+        except starlingcoin.Invalid as e:
             return say(self.send_message, str(e), "bad")
-        question = (f"Send {sterling.format_amount(units)} {sterling.TICKER} plus a "
-                    f"{sterling.format_amount(fee_units)} fee to\n{to.strip()}?\n\nPayments can't be cancelled.")
+        question = (f"Send {starlingcoin.format_amount(units)} {starlingcoin.TICKER} plus a "
+                    f"{starlingcoin.format_amount(fee_units)} fee to\n{to.strip()}?\n\nPayments can't be cancelled.")
         if QMessageBox.question(self, "Confirm payment", question) != QMessageBox.Yes:
             return
         self.password.clear()
@@ -932,7 +933,7 @@ class MainWindow(QMainWindow):
         def failed(text):
             self.send_button.setEnabled(True)
             say(self.send_message, text, "bad")
-        self.tasks.run(lambda: sterling.send_payment(self.chain, self.wallet, to, amount, fee, password),
+        self.tasks.run(lambda: starlingcoin.send_payment(self.chain, self.wallet, to, amount, fee, password),
                        done, failed)
 
     def copy_address(self):
@@ -1007,10 +1008,10 @@ class MainWindow(QMainWindow):
 
 def main():
     p = argparse.ArgumentParser(description=f"{TITLE} desktop wallet")
-    p.add_argument("--data", default=sterling.default_folder(), help="folder for the wallet and blocks")
+    p.add_argument("--data", default=starlingcoin.default_folder(), help="folder for the wallet and blocks")
     p.add_argument("--peer", action="append", default=[], metavar="HOST:PORT", help="extra node to connect to")
     p.add_argument("--share", action="store_true", help="accept connections from other computers")
-    p.add_argument("--p2p-port", type=int, default=sterling.DEFAULT_PORT, help="port used with --share")
+    p.add_argument("--p2p-port", type=int, default=starlingcoin.DEFAULT_PORT, help="port used with --share")
     p.add_argument("--solo", action="store_true", help="allow mining with no other nodes connected")
     p.add_argument("--lan", action="store_true", help="allow private addresses, for testing at home")
     p.add_argument("--cores", type=int, help="processor cores to mine with")
@@ -1024,9 +1025,9 @@ def main():
     use_theme("light" if load_settings(args.data).get("theme") == "light" else "dark")
     tasks = Tasks()
     try:
-        folder_lock = sterling.lock_folder(args.data)
-        wallet = sterling.Wallet(args.data)
-    except (sterling.Invalid, OSError, ValueError) as e:
+        folder_lock = starlingcoin.lock_folder(args.data)
+        wallet = starlingcoin.Wallet(args.data)
+    except (starlingcoin.Invalid, OSError, ValueError) as e:
         QMessageBox.critical(None, TITLE, str(e))
         return 1
     if not wallet.address and SetupDialog(wallet, tasks).exec() != QDialog.Accepted:
@@ -1041,18 +1042,18 @@ def main():
     def opened(chain):
         waiting.reset()
         try:
-            network = sterling.Network(chain, sterling.read_seeds() + args.peer, args.data,
+            network = starlingcoin.Network(chain, starlingcoin.read_seeds() + args.peer, args.data,
                                        args.p2p_port, args.share, args.lan)
             if args.share:
-                server = sterling.Server(("0.0.0.0", args.p2p_port), sterling.JsonHandler)
+                server = starlingcoin.Server(("0.0.0.0", args.p2p_port), starlingcoin.JsonHandler)
                 server.network = network
-                server.RequestHandlerClass = sterling.p2p_handler(chain, network)
+                server.RequestHandlerClass = starlingcoin.p2p_handler(chain, network)
                 threading.Thread(target=server.serve_forever, daemon=True).start()
         except (ValueError, OSError) as e:
             return failed(f"Couldn't start the network: {e}")
         threading.Thread(target=network.run, daemon=True).start()
         cores = args.cores or load_settings(args.data).get("cores", 1)
-        miner = sterling.Miner(chain, wallet, network, args.solo, cores if type(cores) is int else 1)
+        miner = starlingcoin.Miner(chain, wallet, network, args.solo, cores if type(cores) is int else 1)
         miner.start()
         parts["window"] = MainWindow(chain, wallet, miner, network, args.data, tasks)
         parts["window"].show()
@@ -1064,7 +1065,7 @@ def main():
         app.exit(1)
 
     app.setQuitOnLastWindowClosed(False)
-    QTimer.singleShot(0, lambda: tasks.run(lambda: sterling.Chain(args.data), opened, failed))
+    QTimer.singleShot(0, lambda: tasks.run(lambda: starlingcoin.Chain(args.data), opened, failed))
     code = app.exec()
     folder_lock.close()
     return code

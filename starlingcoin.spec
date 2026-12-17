@@ -1,5 +1,5 @@
 # Packages the desktop wallet and the server program into one folder.
-# Build on the system you're targeting:  pyinstaller --noconfirm sterling.spec
+# Build on the system you're targeting:  pyinstaller --noconfirm starlingcoin.spec
 import os
 import sys
 
@@ -8,7 +8,7 @@ from PySide6.QtGui import QGuiApplication
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, SPECPATH)
 import mascot
-import sterling
+import starlingcoin
 
 app = QGuiApplication([])
 os.makedirs(os.path.join(SPECPATH, "build"), exist_ok=True)
@@ -42,7 +42,7 @@ def program(a, name, console):
                icon=icon if os.name == "nt" else None, strip=os.name != "nt", upx=False, contents_directory="app")
 
 
-qt, server = analyse("sterling_qt.py"), analyse("sterlingd.py")
-qt_exe, server_exe = program(qt, "sterling-qt", False), program(server, "sterlingd", True)
+qt, server = analyse("starlingcoin_qt.py"), analyse("starlingcoind.py")
+qt_exe, server_exe = program(qt, "starlingcoin-qt", False), program(server, "starlingcoind", True)
 COLLECT(qt_exe, qt.binaries, qt.datas, server_exe, server.binaries, server.datas,
-        name=f"sterling-{sterling.VERSION}", strip=os.name != "nt", upx=False)
+        name=f"starlingcoin-{starlingcoin.VERSION}", strip=os.name != "nt", upx=False)

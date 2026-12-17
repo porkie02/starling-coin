@@ -4,7 +4,7 @@
 It puts the launch settings into the ready-made Windows and Linux apps in builds/,
 and makes a source download for servers and other systems.
 
-python release.py --network sterling-testnet-1 --launch "2027-01-16 18:00" \\
+python release.py --network starlingcoin-testnet-1 --launch "2027-01-16 18:00" \\
     --bitcoin-block 0000... --seed node1.example.org --seed node2.example.org
 """
 import argparse
@@ -19,11 +19,11 @@ import tarfile
 import time
 import zipfile
 
-import sterling
+import starlingcoin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FILES = ["sterling.py", "network.json", "seeds.txt", "wordlist.txt", "test_sterling.py",
-         "setup-server.sh", "README.md", "LICENSE", "mining.py", "stratum.py", "mascot.py", "checkpoint.py", "sterlingd.py", "sterling_qt.py", "qt_wallet.py", "sterling.spec", "build.py", "THIRD-PARTY.txt"]
+FILES = ["starlingcoin.py", "network.json", "seeds.txt", "wordlist.txt", "test_starlingcoin.py",
+         "setup-server.sh", "README.md", "LICENSE", "mining.py", "stratum.py", "mascot.py", "checkpoint.py", "starlingcoind.py", "starlingcoin_qt.py", "qt_wallet.py", "starlingcoin.spec", "build.py", "THIRD-PARTY.txt"]
 STAMP = (2026, 1, 1, 0, 0, 0)         # fixed, so anyone can rebuild identical files
 
 
@@ -79,18 +79,18 @@ def restamp_tar(source, target, base, swaps):
 
 def main():
     p = argparse.ArgumentParser(description="Build the release for a launch.")
-    p.add_argument("--network", required=True, help="unique id, such as sterling-testnet-1")
+    p.add_argument("--network", required=True, help="unique id, such as starlingcoin-testnet-1")
     p.add_argument("--launch", required=True, help="launch time in UTC, as 'YYYY-MM-DD HH:MM'")
     p.add_argument("--bitcoin-block", required=True, help="hash of the newest Bitcoin block")
     p.add_argument("--seed", action="append", required=True, help="one of your servers (repeatable)")
-    p.add_argument("--name", default=sterling.NAME)
-    p.add_argument("--ticker", default=sterling.TICKER)
-    p.add_argument("--checkpoint-key", default=sterling.CHECKPOINT_KEY,
+    p.add_argument("--name", default=starlingcoin.NAME)
+    p.add_argument("--ticker", default=starlingcoin.TICKER)
+    p.add_argument("--checkpoint-key", default=starlingcoin.CHECKPOINT_KEY,
                    help="public key from 'checkpoint.py new-key'")
     p.add_argument("--asic-mining", action="store_true",
                    help="allow Bitcoin mining machines, which also makes rented attacks easier")
     a = p.parse_args()
-    if a.checkpoint_key and not sterling.is_hex(a.checkpoint_key, 64):
+    if a.checkpoint_key and not starlingcoin.is_hex(a.checkpoint_key, 64):
         p.error("--checkpoint-key should be 64 characters, using 0-9 and a-f")
     if not re.fullmatch(r"[a-z0-9-]{3,40}", a.network):
         p.error("--network can use lower-case letters, numbers and hyphens")
@@ -100,7 +100,7 @@ def main():
         p.error("--bitcoin-block should be 64 characters, starting with lots of zeros")
     try:
         launch = calendar.timegm(time.strptime(a.launch, "%Y-%m-%d %H:%M"))
-        seeds = [sterling.join_peer(*sterling.split_peer(s)) for s in a.seed]
+        seeds = [starlingcoin.join_peer(*starlingcoin.split_peer(s)) for s in a.seed]
     except ValueError as e:
         p.error(str(e))
     hours = (launch - time.time()) / 3600
@@ -121,10 +121,10 @@ def main():
 
     out = os.path.join(HERE, "dist")
     os.makedirs(out, exist_ok=True)
-    base, swaps = f"{a.network}-{sterling.VERSION}", {k: contents[k] for k in ("network.json", "seeds.txt")}
+    base, swaps = f"{a.network}-{starlingcoin.VERSION}", {k: contents[k] for k in ("network.json", "seeds.txt")}
     made = [write_zip(os.path.join(out, f"{base}-source.zip"),
                       [(f"{base}/{name}", contents[name]) for name in FILES])]
-    builds = os.path.join(HERE, "builds", f"sterling-{sterling.VERSION}")
+    builds = os.path.join(HERE, "builds", f"starlingcoin-{starlingcoin.VERSION}")
     if os.path.exists(builds + "-windows-x64.zip"):
         made.append(write_zip(os.path.join(out, f"{base}-windows-x64.zip"),
                               stamped(read_zip(builds + "-windows-x64.zip"), base, swaps)))
