@@ -8,6 +8,12 @@ An experimental SHA-256 coin: node, wallet and miner in one small program.
 
 **This is a test.** The coins have no value. The network may be reset at any time. The code hasn't had an independent security audit, so don't buy, sell or rely on these coins.
 
+## Launch
+
+- **Mining opens:** 17 December 2026, 20:00 UTC. Nodes reject any block dated earlier.
+- **Network:** `starlingcoin-testnet-1`
+- **Fair start:** the first block includes the hash of Bitcoin block 980572, found at 17:47 UTC that day. Nobody could have mined this chain before then.
+
 ## Get started
 
 Download the file for your system from the project's Releases page and check it, as shown below.
@@ -89,8 +95,6 @@ In the app, **Help > About** shows the exact folder.
 | Payments | Ed25519 signatures |
 
 Bitcoin mining machines are allowed, so the first hour brings a burst of quick blocks while the difficulty catches up. Whoever has the fastest machine then will get most of those coins.
-
-`network.json` holds the launch time and the hash of a Bitcoin block from launch day. It shows that nobody could have mined this chain before that Bitcoin block existed.
 
 ## Run a public node
 
