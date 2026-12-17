@@ -23,7 +23,7 @@ import sterling
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = ["sterling.py", "network.json", "seeds.txt", "wordlist.txt", "test_sterling.py",
-         "setup-server.sh", "README.md", "LICENSE", "mining.py", "mascot.py", "checkpoint.py", "sterlingd.py", "sterling_qt.py", "qt_wallet.py", "sterling.spec", "build.py", "THIRD-PARTY.txt"]
+         "setup-server.sh", "README.md", "LICENSE", "mining.py", "stratum.py", "mascot.py", "checkpoint.py", "sterlingd.py", "sterling_qt.py", "qt_wallet.py", "sterling.spec", "build.py", "THIRD-PARTY.txt"]
 STAMP = (2026, 1, 1, 0, 0, 0)         # fixed, so anyone can rebuild identical files
 
 
@@ -87,6 +87,8 @@ def main():
     p.add_argument("--ticker", default=sterling.TICKER)
     p.add_argument("--checkpoint-key", default=sterling.CHECKPOINT_KEY,
                    help="public key from 'checkpoint.py new-key'")
+    p.add_argument("--asic-mining", action="store_true",
+                   help="allow Bitcoin mining machines, which also makes rented attacks easier")
     a = p.parse_args()
     if a.checkpoint_key and not sterling.is_hex(a.checkpoint_key, 64):
         p.error("--checkpoint-key should be 64 characters, using 0-9 and a-f")
@@ -109,7 +111,7 @@ def main():
 
     config = {"name": a.name, "ticker": a.ticker, "network": a.network,
               "launch_time": launch, "bitcoin_block": a.bitcoin_block,
-              "checkpoint_key": a.checkpoint_key}
+              "checkpoint_key": a.checkpoint_key, "asic_mining": a.asic_mining}
     contents = {}
     for name in FILES:
         with open(os.path.join(HERE, name), "rb") as f:

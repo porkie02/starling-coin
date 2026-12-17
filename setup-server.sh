@@ -19,7 +19,7 @@ SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 [ "$(id -u)" -eq 0 ] || { echo "Please run this with sudo."; exit 1; }
 command -v apt-get >/dev/null || { echo "This script is for Ubuntu or Debian."; exit 1; }
-for file in sterling.py mining.py network.json seeds.txt wordlist.txt; do
+for file in sterling.py mining.py stratum.py network.json seeds.txt wordlist.txt; do
   [ -f "$SOURCE/$file" ] || { echo "Missing $file. Run this from the unzipped release."; exit 1; }
 done
 
@@ -32,7 +32,7 @@ if [ "$FIREWALL" = yes ]; then apt-get install -y -q ufw unattended-upgrades; fi
 echo "Installing the node..."
 id sterling >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin sterling
 install -d -o root -g root -m 755 /opt/sterling
-for file in sterling.py mining.py network.json seeds.txt wordlist.txt; do
+for file in sterling.py mining.py stratum.py network.json seeds.txt wordlist.txt; do
   install -o root -g root -m 644 "$SOURCE/$file" "/opt/sterling/$file"
 done
 

@@ -73,7 +73,7 @@ In the app, **Help > About** shows the exact folder.
 
 | Setting | Value |
 |---|---|
-| Mining | Double SHA-256 proof of work |
+| Mining | Double SHA-256 proof of work, on computers or Bitcoin mining machines |
 | Block time | About 30 seconds |
 | Difficulty | Adjusts every block, and falls while a block is overdue |
 | Reward | 50 STER, halving every 1,000,000 blocks |
@@ -100,6 +100,20 @@ On a fresh rented server, add `--firewall` to block every other incoming port ex
 
 On other systems, run `sterlingd`, or start the wallet with `--share`. At home, also forward port 9444 on your router. Sharing exposes blocks and payments, never your wallet.
 
+## Mining machines
+
+SHA-256 machines, such as a Bitaxe or an Antminer, can mine if the network allows it.
+
+1. In the wallet, open **Machines** and select **Let machines connect**. Allow it on private networks if Windows asks.
+2. In the machine's pool settings, enter the address shown, such as `stratum+tcp://192.168.1.20:3333`.
+3. For the user name, enter anything, or a Sterling address to pay. For the password, enter `x`.
+
+On a server, run `sterlingd --stratum`, and use a Sterling address as the user name.
+
+**Use a separate data folder to experiment**, with `--data asic-test --solo`. A machine is far faster than a computer, so it finds hundreds of blocks in the first half hour while the difficulty catches up. If it then leaves, an ordinary computer can wait hours for its next block.
+
+Every node needs version 0.8.0 or later to accept blocks found by machines. Only connect machines on a network you trust, because Stratum traffic isn't encrypted. Connections from the internet are refused.
+
 ## Checkpoints
 
 A small coin is easy to overpower, so the project can sign blocks as final. Nodes then refuse any chain that leaves out a signed block, even one with more work.
@@ -116,7 +130,7 @@ A small coin is easy to overpower, so the project can sign blocks as final. Node
 - **Your computer's clock must be right**, to within two minutes.
 - Connections between nodes aren't encrypted. Blocks and payments are public anyway, but others can see your IP address.
 - Every node keeps the whole chain in memory.
-- Bitcoin mining machines don't work with it. Someone with custom software and faster hardware could still out-mine everyone else.
+- **Bitcoin mining machines can mine it**, if `asic_mining` is on in `network.json`. SHA-256 power is easy to rent, so this makes it much easier for an attacker to overpower the network.
 
 ## Report a security problem
 

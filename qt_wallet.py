@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 import mascot
 import mining
 import sterling
+import stratum
 
 TITLE = f"{sterling.NAME} test network"
 NOTICE = "Test network: these coins have no value, and the network may be reset at any time."
@@ -269,6 +270,11 @@ def nav_icon(name):
                 lines((at, 18), (at, 21))
                 lines((3, at), (6, at))
                 lines((18, at), (21, at))
+        elif name == "Machines":
+            p.drawRoundedRect(QRectF(3.5, 5.5, 17, 13), 2, 2)
+            p.drawEllipse(QRectF(6, 8, 8, 8))
+            for y in (9.5, 14.5):
+                lines((17, y), (17.5, y))
         elif name == "Network":
             lines((7.5, 8), (10.5, 15.5))
             lines((16.5, 8), (13.5, 15.5))
@@ -519,6 +525,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self, chain, wallet, miner, network, folder, tasks):
         super().__init__()
+        self.stratum = stratum.Stratum(chain, lambda: wallet.address, miner.blocked)
         self.chain, self.wallet, self.miner, self.network = chain, wallet, miner, network
         self.folder, self.tasks = folder, tasks
         self.view = sterling.View(chain, wallet, miner, network, rows=500)
@@ -545,8 +552,9 @@ class MainWindow(QMainWindow):
         for number, (name, build) in enumerate((
                 ("Overview", self.build_overview), ("Send", self.build_send),
                 ("Receive", self.build_receive), ("Transactions", self.build_activity),
-                ("Mining", self.build_mining), ("Network", self.build_network),
-                ("Settings", self.build_settings))):
+                ("Mining", self.build_mining),
+                *([("Machines", self.build_machines)] if sterling.ASIC_MINING else []),
+                ("Network", self.build_network), ("Settings", self.build_settings))):
             page, box = QWidget(), QVBoxLayout()
             page.setObjectName("page")
             box.setContentsMargins(36, 20, 36, 24)
@@ -733,6 +741,57 @@ class MainWindow(QMainWindow):
                             "whole network, so blocks settle at about one every 30 seconds.", "soft"))
         self.show_cores(self.miner.cores)
 
+    def build_machines(self, box):
+        box.addWidget(label("Let SHA-256 mining machines on your home network, such as a Bitaxe or an Antminer, "
+                            "mine into this wallet."))
+        box.addSpacing(6)
+        self.machines_button = button("Let machines connect", self.toggle_machines, "main")
+        box.addLayout(in_row(self.machines_button))
+        self.machines_message = label()
+        box.addWidget(self.machines_message)
+        box.addSpacing(6)
+        self.machines_how = label("", select=True)
+        box.addWidget(self.machines_how)
+        box.addSpacing(10)
+        self.machines = table(["Machine", "Speed", "Shares", "Refused", "Last share"], 0)
+        box.addWidget(self.machines, 1)
+        box.addWidget(label("One machine is far faster than any computer. The difficulty will rise to match it, so "
+                            "ordinary computers will rarely find a block afterwards. To experiment, use a separate "
+                            "data folder.", "soft"))
+        self.machines_error = ""
+
+    def toggle_machines(self):
+        on = not self.stratum.listener
+        self.machines_error = ""
+        if on:
+            try:
+                self.stratum.start()
+            except OSError:
+                self.machines_error = f"Port {self.stratum.port} is already in use. Is another copy running?"
+        else:
+            self.stratum.stop()
+        self.show_machines()
+
+    def show_machines(self):
+        s = self.stratum.status()
+        self.machines_button.setText("Stop machines connecting" if s["on"] else "Let machines connect")
+        if not s["on"]:
+            say(self.machines_message, self.machines_error, "bad")
+            self.machines_how.setText("")
+            return fill(self.machines, [])
+        blocked, count = self.miner.blocked(), len(s["machines"])
+        if blocked:
+            say(self.machines_message, blocked + " Machines will wait until then.", "bad")
+        else:
+            say(self.machines_message, f"{count} connected, {s['found']:,} blocks found this session."
+                if count else "Ready. Waiting for a machine to connect.", "good")
+        self.machines_how.setText(f"Address:  stratum+tcp://{stratum.local_address()}:{s['port']}\n"
+                                  "User name:  anything, or a Sterling address to pay\nPassword:  x")
+        fill(self.machines, [[m["name"] or "Unnamed", f"{speed(m['rate'])}/s" if m["rate"] else "Measuring",
+                              f"{m['shares']:,}", f"{m['rejected']:,}",
+                              time.strftime("%H:%M:%S", time.localtime(m["last"])) if m["last"] else "None yet"]
+                             for m in s["machines"]])
+
     def build_network(self, box):
         self.network_rate = label("", "figure")
         box.addWidget(self.network_rate)
@@ -825,6 +884,8 @@ class MainWindow(QMainWindow):
         self.side_mining.setText(f"Mining at {speed(rate)}/s" if rate else "Not mining")
         self.side_peers.setText("1 connection" if live == 1 else f"{live} connections")
         self.side_block.setText(busy[0].capitalize() if busy else f"Block {s['height']:,}")
+        if sterling.ASIC_MINING:
+            self.show_machines()
         network = s["network_rate"]
         self.network_rate.setText("Network speed: " + ("not enough blocks yet" if network is None
                                                        else f"{speed(network)} hashes a second"))
@@ -933,6 +994,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         self.hide()
         self.miner.wanted.clear()
+        self.stratum.stop()
         self.stopping.set()
         self.chain.close()
         event.accept()

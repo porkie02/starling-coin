@@ -10,6 +10,7 @@ import unittest
 
 import checkpoint
 import sterling as s
+import stratum
 
 
 def solve(block):
@@ -325,7 +326,7 @@ class AttackTests(Base):
     def test_biggest_possible_block_fits(self):
         tx = self.alice.pay(self.bob.address, s.MAX_UNITS, s.MAX_UNITS, 2 ** 53)
         tx["network"] = "n" * 40
-        block = {**s.make_genesis(), "nonce": 2 ** 64 - 1, "txs": [tx] * s.MAX_BLOCK_TXS}
+        block = {**s.make_genesis(), "nonce": "f" * 96, "txs": [tx] * s.MAX_BLOCK_TXS}
         self.assertLess(len(s.canonical(block)), s.MAX_BLOCK_BYTES)
         self.assertLess(3 * s.MAX_BLOCK_BYTES, s.MAX_BODY + 1)
 
@@ -576,6 +577,186 @@ class CheckpointTests(Base):
         last, message = checkpoint.sign_once(key, [peer1, peer2], 3, call)
         self.assertEqual(last, 3)
         self.assertIn("don't agree", message)
+
+
+class MachineTests(Base):
+    """Mining with Bitcoin-style headers, over the Stratum protocol."""
+    CHANGES = {**Base.CHANGES, "ASIC_MINING": True}
+
+    def solve_like_a_machine(self, block):
+        block["merkle"] = s.merkle_root(block["txs"])
+        sealed, target = s.seal(block), int(block["target"], 16)
+        for n in range(10 ** 6):
+            proof = (b"\x00\x00\x00\x20" + b"\xab" * 32 + b"t" * 8 + n.to_bytes(4, "little")).hex()
+            if int(s.proof_hash(sealed, proof), 16) <= target:
+                return {**block, "nonce": proof}
+
+    def machine_block(self):
+        block = self.chain.make_template(self.alice.address)
+        self.date(block, self.chain, self.chain.blocks[self.chain.tip]["time"] + 30)
+        return self.solve_like_a_machine(block)
+
+    def test_matches_bitcoin_and_the_published_stratum_example(self):
+        first_bitcoin_block = ("01000000" + "00" * 32, "3ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a"
+                               "29ab5f49ffff001d1dac2b7c")
+        proof = first_bitcoin_block[0][:8] + first_bitcoin_block[1]
+        self.assertEqual(s.proof_hash(bytes(32), proof),
+                         "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f")
+        sent = bytes.fromhex("4d16b6f85af6e2198f44ae2a6de67f78487ae5611b77c6c0440b921e00000000")
+        coinbase = bytes.fromhex(
+            "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff20020862062f503253"
+            "482f04b8864e5008" "08000002" "00000001" "072f736c7573682f000000000100f2052a010000001976a914d23fcdf86f7e"
+            "756a64a7a9688ef9903327048ed988ac00000000")
+        proof = "02000000" + s.sha256d(coinbase).hex() + "ed864e50" + "afc42a1c" + "027c95b2"
+        self.assertTrue(s.proof_hash(stratum.swap_words(sent), proof).startswith("00000000"))
+        self.assertEqual(stratum.compact(0xFFFF << 208), 0x1D00FFFF)
+        self.assertEqual(stratum.compact(0x80 << 240), 0x20008000)
+
+    def test_both_kinds_of_block_share_a_chain(self):
+        for _ in range(3):
+            self.chain.add_block(self.machine_block())
+            self.mine(who=self.bob)
+        self.assertEqual(self.chain.height, 6)
+        self.assertEqual(self.balance(self.alice), self.balance(self.bob))
+        fresh = s.Chain(self.folder)
+        for h in self.chain.main[1:]:
+            fresh.add_block(self.chain.blocks[h])
+        fresh.close()
+        again = s.Chain(self.folder)
+        again.close()
+        self.assertEqual(again.tip, self.chain.tip)
+
+    def test_proofs_cannot_be_faked_or_reused(self):
+        # Hard enough that a changed block won't pass by luck.
+        s.EASIEST_TARGET = 2 ** 238 - 1
+        self.chain = s.Chain()
+        good = self.machine_block()
+        for change in ({"txs": [{**good["txs"][0], "to": self.bob.address}]}, {"time": good["time"] + 1}):
+            stolen = {**good, **change}
+            stolen["merkle"] = s.merkle_root(stolen["txs"])
+            self.rejected(stolen, "proof of work")
+        for nonce in (good["nonce"][:-2], good["nonce"] + "00", good["nonce"].upper(), "x" * 96, "", None, [], 1.5):
+            with self.subTest(nonce):
+                self.rejected({**good, "nonce": nonce}, "malformed")
+        s.ASIC_MINING = False
+        self.rejected(good, "malformed")
+        s.ASIC_MINING = True
+        self.assertTrue(self.chain.add_block(good))
+
+    def hub(self, address=None, **options):
+        hub = stratum.Stratum(self.chain, lambda: address, lambda: False, 0, **options)
+        hub.start()
+        self.addCleanup(hub.stop)
+        return hub
+
+    def connect(self, hub, user="rig", password="d=0.0001"):
+        import socket
+        c = socket.create_connection(("127.0.0.1", hub.port), timeout=10)
+        self.addCleanup(c.close)
+        lines, box = c.makefile("rb"), {"notes": []}
+
+        def ask(method, params, number=[10]):
+            number[0] += 1
+            c.sendall(json.dumps({"id": number[0], "method": method, "params": params}).encode() + b"\n")
+            while True:
+                reply = json.loads(lines.readline())
+                if reply.get("method"):
+                    box["notes"].append(reply)
+                elif reply["id"] == number[0]:
+                    return reply["result"], reply["error"]
+
+        def job():
+            while not any(n["method"] == "mining.notify" for n in box["notes"]):
+                box["notes"].append(json.loads(lines.readline()))
+            found = [n for n in box["notes"] if n["method"] == "mining.notify"][-1]["params"]
+            box["notes"].clear()
+            return found
+        result, _ = ask("mining.subscribe", ["test"])
+        return c, ask, job, result[1], ask("mining.authorize", [user, password])
+
+    def find_share(self, job, extra, target, start=0):
+        root = s.sha256d(bytes.fromhex(job[2] + extra + "00000001" + job[3]))
+        sealed = stratum.swap_words(bytes.fromhex(job[1]))
+        for n in range(start, 10 ** 7):
+            proof = (b"\x00\x00\x00\x20" + root + bytes.fromhex(job[7])[::-1] + bytes.fromhex(job[6])[::-1]
+                     + n.to_bytes(4, "little")).hex()
+            if int(s.proof_hash(sealed, proof), 16) <= target:
+                return ["rig", job[0], "00000001", job[7], f"{n:08x}"]
+
+    def test_a_machine_mines_a_block_into_the_right_wallet(self):
+        hub = self.hub(self.bob.address)
+        for user, paid in (("rig", self.bob), (self.alice.address + ".rig", self.alice)):
+            _, ask, job, extra, (result, _) = self.connect(hub, user)
+            self.assertTrue(result)
+            work, height = job(), self.chain.height
+            share = self.find_share(work, extra, s.EASIEST_TARGET >> 3)
+            self.assertEqual(ask("mining.submit", share), (True, None))
+            self.assertEqual(self.chain.height, height + 1)
+            self.assertEqual(self.chain.blocks[self.chain.tip]["txs"][0]["to"], paid.address)
+            self.assertEqual(ask("mining.submit", share)[1][0], 21)         # now out of date
+        self.assertEqual(hub.status()["found"], 2)
+
+    def test_bad_shares_are_refused(self):
+        hub = self.hub(self.bob.address)
+        _, ask, job, extra, _ = self.connect(hub, password="d=1")
+        work = job()
+        target = int(self.chain.make_template(self.bob.address)["target"], 16)
+        root = s.sha256d(bytes.fromhex(work[2] + extra + "00000001" + work[3]))
+        easy = next(n for n in range(10 ** 6) if int(s.proof_hash(stratum.swap_words(bytes.fromhex(work[1])), (
+            b"\x00\x00\x00\x20" + root + bytes.fromhex(work[7])[::-1] + bytes.fromhex(work[6])[::-1]
+            + n.to_bytes(4, "little")).hex()), 16) > target)
+        self.assertEqual(ask("mining.submit", ["rig", work[0], "00000001", work[7], f"{easy:08x}"])[1][0], 23)
+        for bad in (["rig", work[0], "1", work[7], "00000000"], ["rig", work[0], "00000001", "zz", "00000000"],
+                    ["rig"], [], {}, "x", ["rig", work[0], None, None, None]):
+            with self.subTest(bad):
+                self.assertIsNotNone(ask("mining.submit", bad)[1])
+        self.assertEqual(ask("mining.submit", ["rig", "ffff", "00000001", work[7], "00000000"])[1][0], 21)
+        self.assertEqual(self.chain.height, 0)
+
+    def test_logging_in(self):
+        nobody = self.hub(None)
+        self.assertIn("address", self.connect(nobody)[4][1][1])
+        typo = self.alice.address[:-1] + ("0" if self.alice.address[-1] != "0" else "1")
+        self.assertIn("isn't valid", self.connect(self.hub(self.bob.address), typo)[4][1][1])
+        _, ask, _, _, _ = self.connect(self.hub(self.bob.address))
+        for odd in ("nan", "inf", "-1", "0", "x"):
+            self.assertIsNotNone(ask("mining.authorize", ["rig", "d=" + odd])[1])
+        self.assertIsNotNone(ask("mining.launch_rockets", [])[1])
+        self.assertIsNotNone(ask("os.system", [])[1])
+
+    def test_strangers_and_floods(self):
+        from types import SimpleNamespace
+        hub = self.hub(self.bob.address)
+        allowed = stratum.Listener.verify_request
+        server = SimpleNamespace(hub=hub)
+        self.assertTrue(allowed(server, None, ("192.168.1.9", 1)))
+        self.assertFalse(allowed(server, None, ("8.8.8.8", 1)))
+        c, _, _, _, _ = self.connect(hub)
+        try:
+            for _ in range(300):
+                c.sendall(b"junk\n")
+            while c.recv(65536):
+                pass
+        except OSError:
+            pass
+        deadline = time.time() + 5
+        while hub.status()["machines"] and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(hub.status()["machines"], [])
+
+    def test_difficulty_follows_the_machine(self):
+        from unittest import mock
+        machine = stratum.Machine.__new__(stratum.Machine)
+        machine.difficulty, machine.fixed, machine.address, machine.joined = 512, False, "x", 0
+        now = [1000.0]
+        with mock.patch.object(stratum.time, "time", lambda: now[0]):
+            machine.history, machine.tuned = [(1000 + i / 100, 512) for i in range(1, 100)], 1000
+            now[0] = 1001.0
+            self.assertTrue(machine.tune())
+            self.assertEqual(machine.difficulty, 2048)          # shares came far too fast
+            now[0] = 1065.0
+            self.assertTrue(machine.tune())
+            self.assertEqual(machine.difficulty, 512)           # then stopped
 
 
 class DashboardTests(Base):

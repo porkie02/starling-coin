@@ -42,7 +42,7 @@ except ImportError:
 import mining
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "0.7.3"
+VERSION = "0.8.0"
 
 # ---------------------------------------------------------------- network rules
 # network.json names the network and its launch. Changing it, or any rule below,
@@ -56,6 +56,8 @@ LAUNCH_TIME = CONFIG["launch_time"]     # no block may be dated before this
 
 # Public half of the project's checkpoint key, or "" for none. See "Checkpoints" below.
 CHECKPOINT_KEY = CONFIG.get("checkpoint_key", "")
+# Whether blocks may be mined by Bitcoin mining machines. Every node must use the same setting.
+ASIC_MINING = CONFIG.get("asic_mining", False) is True
 
 UNIT = 100_000_000                      # 1 coin = 100,000,000 units
 START_REWARD = 50 * UNIT
@@ -273,7 +275,25 @@ def header_prefix(block):
             + struct.pack(">Q", block["time"]) + bytes.fromhex(block["target"]))
 
 
+def seal(block):
+    """What a mining machine works on: a hash covering everything in our header but the nonce."""
+    return sha256d(header_prefix(block))
+
+
+def proof_hash(sealed, proof):
+    """Hash a Bitcoin-style header, as explained in stratum.py. Bitcoin reads hashes backwards."""
+    raw = bytes.fromhex(proof)
+    return sha256d(raw[:4] + sealed + raw[4:])[::-1].hex()
+
+
+def is_nonce(nonce):
+    """Our own miner uses a number. Mining machines send the rest of their header."""
+    return is_int(nonce, 0, 2 ** 64 - 1) or (ASIC_MINING and is_hex(nonce, 96))
+
+
 def block_hash(block):
+    if isinstance(block["nonce"], str):
+        return proof_hash(seal(block), block["nonce"])
     return sha256d(header_prefix(block) + struct.pack(">Q", block["nonce"])).hex()
 
 
@@ -302,6 +322,7 @@ def make_genesis():
     identity = dict(CONFIG)
     identity["ticker"] = identity.pop("genesis_ticker", identity["ticker"])
     identity.pop("checkpoint_key", None)    # so the key can be replaced or removed later
+    identity.pop("asic_mining", None)       # so the first test network could switch it on
     return {"prev": "00" * 32, "merkle": sha256d(canonical(identity)).hex(), "time": LAUNCH_TIME,
             "target": f"{EASIEST_TARGET:064x}", "nonce": 0, "txs": []}
 
@@ -442,7 +463,7 @@ class Chain:
             raise Invalid("Block has the wrong fields.")
         if not (is_hex(block["prev"], 64) and is_hex(block["merkle"], 64)
                 and is_hex(block["target"], 64) and is_int(block["time"], 0, 2 ** 40)
-                and is_int(block["nonce"], 0, 2 ** 64 - 1)
+                and is_nonce(block["nonce"])
                 and isinstance(block["txs"], list) and 1 <= len(block["txs"]) <= MAX_BLOCK_TXS):
             raise Invalid("Block is malformed.")
         h, target = block_hash(block), int(block["target"], 16)
@@ -1703,6 +1724,8 @@ def main(argv=None):
     p.add_argument("--solo", action="store_true", help="allow mining with no other nodes connected")
     p.add_argument("--cores", type=int, default=1, help="processor cores to mine with")
     p.add_argument("--lan", action="store_true", help="allow private addresses, for testing on a home network")
+    p.add_argument("--stratum", type=int, nargs="?", const=3333, metavar="PORT",
+                   help="let mining machines on your network connect (port 3333 unless you choose another)")
     p.add_argument("--no-browser", action="store_true", help="don't open the dashboard automatically")
     args = p.parse_args(argv)
     share = args.share or args.server
@@ -1726,6 +1749,17 @@ def main(argv=None):
     p2p.network, p2p.RequestHandlerClass = network, p2p_handler(chain, network)
     threading.Thread(target=p2p.serve_forever, daemon=True).start()
     threading.Thread(target=network.run, daemon=True).start()
+    machines = None
+    if args.stratum:
+        import stratum
+        if not ASIC_MINING:
+            sys.exit("This network doesn't allow mining machines.")
+        machines = stratum.Stratum(chain, lambda: None, lambda: not (args.solo or network.ready()), args.stratum)
+        try:
+            machines.start()
+        except OSError:
+            sys.exit(f"Port {args.stratum} is in use. Pick another with --stratum PORT.")
+        print(f"Mining machines can connect to stratum+tcp://{stratum.local_address()}:{args.stratum}", flush=True)
     print(f"{NAME} {VERSION} on {NETWORK}. Starting at block {chain.height:,}.", flush=True)
     try:
         if args.server:
@@ -1740,6 +1774,8 @@ def main(argv=None):
             sys.exit(str(e))
         miner = Miner(chain, wallet, network, args.solo, args.cores)
         miner.start()
+        if machines:
+            machines.address, machines.blocked = lambda: wallet.address, miner.blocked
         dashboard.RequestHandlerClass = dashboard_handler(chain, wallet, miner, network, args.port)
         url = f"http://127.0.0.1:{args.port}"
         print(f"Dashboard: {url}\nPress Ctrl+C to stop.", flush=True)
@@ -1754,4 +1790,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # stratum.py imports this file. Without this it would get a second, separate copy.
+    sys.modules["sterling"] = sys.modules["__main__"]
     main()

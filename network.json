@@ -5,5 +5,6 @@
   "network": "sterling-rehearsal",
   "launch_time": 1797422700,
   "bitcoin_block": "",
-  "checkpoint_key": "c775ebd6ad3c39fa535eccc4df01400c52203d19d0a1e563fdfe95e77ac020b0"
+  "checkpoint_key": "c775ebd6ad3c39fa535eccc4df01400c52203d19d0a1e563fdfe95e77ac020b0",
+  "asic_mining": true
 }
