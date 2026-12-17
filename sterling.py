@@ -8,7 +8,9 @@ this code has not had an independent security audit.
 Run:  python sterling.py        Help:  python sterling.py --help
 """
 import argparse
+import functools
 import hashlib
+import heapq
 import hmac
 import ipaddress
 import json
@@ -40,7 +42,7 @@ except ImportError:
 import mining
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 # ---------------------------------------------------------------- network rules
 # network.json names the network and its launch. Changing it, or any rule below,
@@ -60,7 +62,8 @@ DIFFICULTY_HALF_LIFE = 900              # 15 minutes without a block halves the 
 EASIEST_TARGET = 2 ** 232 - 1           # about 17 million hashes
 MATURITY = 100                          # confirmations before mined coins can be spent
 MAX_BLOCK_TXS = 1000
-MAX_FUTURE_SECONDS = 300
+MAX_BLOCK_BYTES = 500_000
+MAX_FUTURE_SECONDS = 120                # a wider limit would reward miners who lie about the time
 MAX_REORG = 200                         # never undo more than this many blocks
 
 # Local policy. Nodes can differ on these without splitting the network.
@@ -68,7 +71,9 @@ DEFAULT_PORT = 9444
 MIN_FEE = UNIT // 1000
 MAX_MEMPOOL = 5000
 MAX_PER_SENDER = 25
-MAX_BODY = 4 * 1024 * 1024
+MAX_BODY = 1_500_000                    # biggest request or reply between nodes
+SMALL_BODY = 64 * 1024
+MAX_CONTAINERS = 20_000                 # lists and objects allowed in one message
 MAX_OUTBOUND = 8
 MAX_BOOK = 500
 MAX_CONNECTIONS = 128
@@ -96,6 +101,17 @@ def canonical(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
 
 
+def parse_json(raw):
+    """Read JSON from a stranger. Counting brackets first stops small messages that
+    would unpack into hundreds of megabytes."""
+    if raw.count(b"[") + raw.count(b"{") > MAX_CONTAINERS:
+        raise Invalid("Message is too complicated.")
+    try:
+        return json.loads(raw)
+    except (ValueError, RecursionError):
+        raise Invalid("Message isn't valid JSON.") from None
+
+
 def is_hex(value, length):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{%d}" % length, value) is not None
 
@@ -118,6 +134,7 @@ def parse_amount(text):
     return int(whole) * UNIT + int(part.ljust(8, "0"))
 
 
+@functools.lru_cache(maxsize=50_000)
 def address_from_public_key(public_hex):
     body = "ST" + sha256d(bytes.fromhex(public_hex)).hex()[:40]
     return body + sha256d(body.encode()).hex()[:8]
@@ -188,8 +205,8 @@ def signing_bytes(tx):
     return canonical({k: v for k, v in tx.items() if k != "sig"})
 
 
-def check_tx(tx):
-    """Check everything about a payment that doesn't depend on balances."""
+def check_shape(tx):
+    """The quick checks, which also limit how big a payment can be."""
     if not isinstance(tx, dict) or set(tx) != TX_FIELDS:
         raise Invalid("Payment has the wrong fields.")
     if tx["network"] != NETWORK:
@@ -202,11 +219,22 @@ def check_tx(tx):
         raise Invalid("Payment amount or fee is out of range.")
     if not is_int(tx["nonce"], 0, 2 ** 53):
         raise Invalid("Payment number is out of range.")
+
+
+def check_tx(tx):
+    """Check everything about a payment that doesn't depend on balances."""
+    check_shape(tx)
     try:
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(tx["from"])).verify(
             bytes.fromhex(tx["sig"]), signing_bytes(tx))
     except (InvalidSignature, ValueError):
         raise Invalid("Payment signature is wrong.") from None
+
+
+def check_reward_shape(tx):
+    if (not isinstance(tx, dict) or set(tx) != COINBASE_FIELDS or not is_int(tx["coinbase"], 1, 2 ** 53)
+            or not is_address(tx["to"]) or not is_int(tx["amount"], 0, MAX_UNITS)):
+        raise Invalid("Block's mining reward is malformed.")
 
 
 def apply_tx(tx, read, changes):
@@ -387,6 +415,13 @@ class Chain:
             undone = self.main[self.height_of[fork] + 1:]
             if len(undone) > MAX_REORG or any(b not in self.undo for b in undone):
                 raise NotNow("Block splits from our chain too far back.")
+            # A block on a side branch is stored before its payments are fully checked,
+            # so make sure now that it can't be used to fill memory with junk.
+            check_reward_shape(block["txs"][0])
+            for tx in block["txs"][1:]:
+                check_shape(tx)
+            if len(canonical(block)) > MAX_BLOCK_BYTES:
+                raise Invalid("Block is too big.")
             if merkle_root(block["txs"]) != block["merkle"]:
                 raise Invalid("Block's transactions don't match its header.")
 
@@ -455,10 +490,8 @@ class Chain:
             return changes.get(address) or read_before(address)
 
         reward, *payments = block["txs"]
-        if (not isinstance(reward, dict) or set(reward) != COINBASE_FIELDS
-                or not is_int(reward["coinbase"], height, height)
-                or not is_address(reward["to"]) or type(reward["amount"]) is not int):
-            raise Invalid("Block's mining reward is malformed.")
+        if reward["coinbase"] != height:
+            raise Invalid("Block's mining reward is for the wrong height.")
         fees = 0
         for tx in payments:
             check_tx(tx)
@@ -508,11 +541,20 @@ class Chain:
                 return False
             if tx["fee"] < MIN_FEE:
                 raise NotNow(f"The fee must be at least {format_amount(MIN_FEE)} {TICKER}.")
-            if len(self.mempool) >= MAX_MEMPOOL:
-                raise NotNow("Too many payments are waiting. Try again later.")
             if len(self.by_sender.get(tx["from"], [])) >= MAX_PER_SENDER:
                 raise NotNow("You have too many payments waiting. Try again after the next block.")
+            full = len(self.mempool) >= MAX_MEMPOOL
+            if full:                # make room by dropping whoever is paying least
+                cheapest = min(self.by_sender.values(), key=lambda txs: txs[-1]["fee"])[-1]
+                if cheapest["fee"] >= tx["fee"] or cheapest["from"] == tx["from"]:
+                    raise NotNow("Too many payments are waiting. Try a higher fee, or try again later.")
             self._queue(tx)
+            if full:
+                del self.mempool[txid(cheapest)]
+                self.by_sender[cheapest["from"]].pop()
+                if not self.by_sender[cheapest["from"]]:
+                    del self.by_sender[cheapest["from"]]
+                self.dropped = self.dropped[-49:] + [(cheapest, "The queue was full. Try a higher fee.")]
             self.version += 1
         self.on_change()
         return True
@@ -528,15 +570,17 @@ class Chain:
     def make_template(self, miner_address):
         with self.lock:
             height = self.height + 1
-            queues = {sender: list(txs) for sender, txs in self.by_sender.items()}
+            # Highest fee first, keeping each sender's payments in order.
+            best = [(-txs[0]["fee"], sender, 0) for sender, txs in self.by_sender.items()]
+            heapq.heapify(best)
             payments, changes = [], {}
-            while queues and len(payments) < MAX_BLOCK_TXS - 1:
-                best = max(queues, key=lambda k: queues[k][0]["fee"])
-                tx = queues[best].pop(0)
-                apply_tx(tx, lambda a: changes.get(a) or self.account(a), changes)
-                payments.append(tx)
-                if not queues[best]:
-                    del queues[best]
+            while best and len(payments) < MAX_BLOCK_TXS - 1:
+                _, sender, position = heapq.heappop(best)
+                txs = self.by_sender[sender]
+                apply_tx(txs[position], lambda a: changes.get(a) or self.account(a), changes)
+                payments.append(txs[position])
+                if position + 1 < len(txs):
+                    heapq.heappush(best, (-txs[position + 1]["fee"], sender, position + 1))
             reward = block_reward(height) + sum(tx["fee"] for tx in payments)
             txs = [{"coinbase": height, "to": miner_address, "amount": reward}] + payments
             when = max(int(time.time()), self.median_time(self.tip) + 1)
@@ -612,6 +656,10 @@ class Wallet:
         if os.path.exists(self.path):
             with open(self.path, encoding="utf-8") as f:
                 self.data = json.load(f)
+            if not (isinstance(self.data, dict) and is_hex(self.data.get("public"), 64)
+                    and address_from_public_key(self.data["public"]) == self.data.get("address")):
+                raise Invalid("The wallet file has been damaged or changed. Move it somewhere safe, "
+                              "then restore your wallet from its recovery phrase.")
 
     @property
     def address(self):
@@ -771,6 +819,11 @@ class Busy(Exception):
     """The other node asked us to slow down."""
 
 
+# IPv6 ranges that can be a disguise for a private IPv4 address.
+DISGUISES = [ipaddress.ip_network(n) for n in
+             ("::/96", "64:ff9b::/96", "64:ff9b:1::/48", "2001::/32", "2002::/16")]
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None                 # a peer mustn't be able to send us to another site
@@ -817,6 +870,8 @@ class Network:
         self.active = {}            # peer -> status text
         self.book = {}              # peer -> failures in a row
         self.bans, self.scores, self.buckets, self.hellos = {}, {}, {}, {}
+        self.beats = {}             # peer -> when it last finished a round
+        self.heavy = threading.Semaphore(2)     # big messages are unpacked two at a time
         self.lock = threading.RLock()
         self.changed = threading.Condition()
         self.path = os.path.join(folder, "peers.json") if folder else None
@@ -845,6 +900,9 @@ class Network:
         except (ValueError, TypeError, AttributeError):
             return None
         if port < 1024 or address.is_multicast or address.is_unspecified:
+            return None
+        if address.version == 6 and not self.lan and (
+                address.ipv4_mapped or any(address in n for n in DISGUISES)):
             return None
         if not self.lan and not address.is_global:
             return None
@@ -909,12 +967,13 @@ class Network:
             f"http://{peer}{path}", None if data is None else canonical(data),
             {"Content-Type": "application/json", "User-Agent": f"sterling/{VERSION}"})
         deadline = time.time() + REQUEST_SECONDS
+        limit = MAX_BODY if path in ("/p2p/blocks", "/p2p/pool", "/p2p/txs") else SMALL_BODY
         try:
             with OPENER.open(request, timeout=timeout) as reply:
                 raw = b""
                 while chunk := reply.read1(65536):
                     raw += chunk
-                    if len(raw) > MAX_BODY * 2 or time.time() > deadline:
+                    if len(raw) > limit or time.time() > deadline:
                         raise OSError("reply too large or too slow")
         except urllib.error.HTTPError as e:
             if e.code == 429:
@@ -922,7 +981,7 @@ class Network:
             if e.code == 409:
                 raise NotNow("it couldn't accept our blocks") from None
             raise
-        return json.loads(raw)
+        return parse_json(raw)
 
     def hello(self, ip, port):
         """Someone says they run a public node. Connect back to check before listing it."""
@@ -941,8 +1000,8 @@ class Network:
             pass
         return False
 
-    def sync(self, peer, rejected):
-        chain = self.chain
+    def sync(self, peer, memory):
+        chain, rejected = self.chain, memory.setdefault("rejected", set())
         info = self.call(peer, "/p2p/info")
         if info["genesis"] != chain.genesis:
             return "different network"
@@ -953,6 +1012,7 @@ class Network:
             locator = chain.locator() if their_work > our_work else info["locator"]
             if not isinstance(locator, list) or not all(is_hex(h, 64) for h in locator[:100]):
                 raise Invalid("Locator is malformed.")
+            sent = False
             while their_work != our_work:
                 if their_work > our_work:
                     batch = self.call(peer, "/p2p/blocks", {"locator": locator})
@@ -963,12 +1023,17 @@ class Network:
                     if len(batch) >= 50:
                         self.active[peer] = f"downloading (block {chain.height:,})"
                 else:
+                    if memory.get("ignored") == info["tip"]:
+                        return "isn't accepting our blocks"
                     batch = chain.blocks_after(locator)
                     if batch:
                         self.call(peer, "/p2p/push", {"blocks": batch, "txs": []})
+                        sent = True
                 if not batch or locator[0] == block_hash(batch[-1]):
                     break
                 locator = [block_hash(batch[-1])]
+            if sent:                # if it's still on the same block next time, stop sending
+                memory["ignored"] = info["tip"]
         if info["pool"] != chain.pool_digest():
             theirs = self.call(peer, "/p2p/pool")
             if not isinstance(theirs, list) or not all(is_hex(i, 64) for i in theirs[:MAX_MEMPOOL]):
@@ -993,14 +1058,17 @@ class Network:
     def work_with(self, peer):
         """One thread per connected node, so a slow one can't hold up the others."""
         trusted, host = peer in self.trusted, split_peer(peer)[0]
-        fails, rounds, rejected = 0, 0, set()
+        fails, rounds, memory = 0, 0, {}
         while True:
             version, pause = self.chain.version, 3
             try:
-                status = self.sync(peer, rejected)
+                status = self.sync(peer, memory)
                 fails = 0
                 if status == "this is me":
                     self.own.add(peer)
+                if status == "isn't accepting our blocks":
+                    pause = 60
+                    memory.clear()
                 if status == "this is me" or (status != "connected" and not trusted):
                     with self.lock:
                         self.book.pop(peer, None)
@@ -1035,18 +1103,21 @@ class Network:
                         if self.book[peer] >= 5:
                             del self.book[peer]
                     break
-            self.active[peer] = status
+            self.active[peer], self.beats[peer] = status, time.time()
             time.sleep(0.2)
             with self.changed:
                 if pause > 3 or self.chain.version == version:
                     self.changed.wait(pause)
         self.active.pop(peer, None)
+        self.beats.pop(peer, None)
 
     def pick(self):
         """Nodes to connect to next: trusted ones, then a spread of different networks."""
         with self.lock:
             chosen = [p for p in self.trusted if p not in self.active and p not in self.own]
-            spaces = MAX_OUTBOUND - len(self.active) - len(chosen)
+            # A node that replies painfully slowly doesn't get to hold a place.
+            lively = [p for p in self.active if time.time() - self.beats.get(p, 0) < 180]
+            spaces = min(MAX_OUTBOUND - len(lively) - len(chosen), 3 * MAX_OUTBOUND - len(self.active))
             groups = [ip_group(split_peer(p)[0], wide=True) for p in self.active]
             for peer in random.sample(list(self.book), len(self.book)):
                 if spaces <= 0:
@@ -1065,7 +1136,7 @@ class Network:
         rounds = 0
         while True:
             for peer in self.pick():
-                self.active[peer] = "connecting"
+                self.active[peer], self.beats[peer] = "connecting", time.time()
                 threading.Thread(target=self.work_with, args=(peer,), daemon=True).start()
             if rounds % 6 == 0:
                 self.tidy()
@@ -1131,11 +1202,14 @@ class Server(ThreadingHTTPServer):
 class JsonHandler(BaseHTTPRequestHandler):
     timeout = 15
     server_version, sys_version = "sterling", ""
+    body_read = False
 
     def log_message(self, *args):
         pass
 
     def reply(self, data, status=200, kind="application/json"):
+        if self.command == "POST":
+            self.discard_body()
         body = data if isinstance(data, bytes) else canonical(data)
         self.send_response(status)
         self.send_header("Content-Type", kind)
@@ -1149,11 +1223,24 @@ class JsonHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def body(self):
+    def raw_body(self, limit=SMALL_BODY):
         length = self.headers.get("Content-Length") or ""
-        if not length.isascii() or not length.isdigit() or not 0 < int(length) <= MAX_BODY:
+        if not length.isascii() or not length.isdigit() or len(length) > 9 or not 0 < int(length) <= limit:
             raise Invalid("Request is empty or too large.")
-        data = json.loads(self.rfile.read(int(length)))
+        self.body_read = True
+        return self.rfile.read(int(length))
+
+    def discard_body(self):
+        """Read past a refused message, so the sender gets our reply and not a dropped connection."""
+        length = self.headers.get("Content-Length") or ""
+        if not self.body_read and length.isascii() and length.isdigit() and len(length) < 9:
+            left = min(int(length), MAX_BODY)
+            while left > 0 and (chunk := self.rfile.read(min(left, 65536))):
+                left -= len(chunk)
+        self.body_read = True
+
+    def body(self, raw=None):
+        data = parse_json(self.raw_body() if raw is None else raw)
         if not isinstance(data, dict):
             raise Invalid("Request is malformed.")
         return data
@@ -1177,7 +1264,7 @@ class JsonHandler(BaseHTTPRequestHandler):
 
 def p2p_handler(chain, network):
     """The public side. It knows nothing about the wallet."""
-    costs = {"/p2p/blocks": 5, "/p2p/push": 2, "/p2p/pool": 3, "/p2p/hello": 20}
+    costs = {"/p2p/blocks": 10, "/p2p/push": 2, "/p2p/pool": 3, "/p2p/hello": 20}
 
     class Handler(JsonHandler):
         def get(self):
@@ -1202,6 +1289,10 @@ def p2p_handler(chain, network):
             ip = self.client_address[0]
             if not network.allow(ip, costs.get(self.path, 1)):
                 return self.reply({"error": "Slow down."}, 429)
+            if self.path == "/p2p/push":
+                raw = self.raw_body(MAX_BODY)
+                with network.heavy:
+                    return self.push(ip, raw)
             data = self.body()
             if self.path == "/p2p/blocks":
                 locator = data["locator"]
@@ -1212,28 +1303,34 @@ def p2p_handler(chain, network):
                 with chain.lock:
                     found = [chain.mempool[i] for i in data["ids"][:500] if i in chain.mempool]
                 self.reply(found)
-            elif self.path == "/p2p/push":
-                try:
-                    for block in data["blocks"][:200]:
-                        chain.add_block(block)
-                    for tx in data["txs"][:500]:
-                        check_tx(tx)
-                        try:
-                            chain.add_payment(tx)
-                        except Invalid:
-                            pass        # honest nodes can disagree about waiting payments
-                except NotNow:
-                    raise
-                except (Invalid, TypeError, KeyError, ValueError):
-                    network.misbehaved(ip, 25)
-                    raise
-                self.reply({"ok": True})
             elif self.path == "/p2p/hello":
                 if not is_int(data["port"], 1024, 65535):
                     raise Invalid("Port is out of range.")
                 self.reply({"listed": network.hello(ip, data["port"])})
             else:
                 self.reply({"error": "Not found."}, 404)
+
+        def push(self, ip, raw):
+            try:
+                data = self.body(raw)
+                blocks, txs = data["blocks"][:200], data["txs"][:500]
+                # Checking signatures is slow, so senders pay for it out of their allowance.
+                if not network.allow(ip, len(txs) / 10):
+                    return self.reply({"error": "Slow down."}, 429)
+                for block in blocks:
+                    chain.add_block(block)
+                for tx in txs:
+                    check_tx(tx)
+                    try:
+                        chain.add_payment(tx)
+                    except Invalid:
+                        pass            # honest nodes can disagree about waiting payments
+            except NotNow:
+                raise
+            except (Invalid, TypeError, KeyError, ValueError):
+                network.misbehaved(ip, 25)
+                raise
+            self.reply({"ok": True})
 
     return Handler
 
@@ -1500,7 +1597,10 @@ def main(argv=None):
                       f"{list(network.active.values()).count('connected')} outgoing connections, "
                       f"{len(network.book)} known nodes", flush=True)
                 time.sleep(600)
-        wallet = Wallet(args.data)
+        try:
+            wallet = Wallet(args.data)
+        except Invalid as e:
+            sys.exit(str(e))
         miner = Miner(chain, wallet, network, args.solo, args.cores)
         miner.start()
         dashboard.RequestHandlerClass = dashboard_handler(chain, wallet, miner, network, args.port)

@@ -262,6 +262,144 @@ class ChainTests(Base):
             chain.close()
 
 
+class AttackTests(Base):
+    """Each of these worked, or might have, before version 0.6.0."""
+
+    def side_block(self, txs):
+        """A block with real proof of work that competes with our second block."""
+        block = {"prev": self.chain.main[1], "nonce": 0, "txs": txs}
+        self.date(block, self.chain, self.chain.blocks[self.chain.main[1]]["time"] + 30)
+        return solve(block)
+
+    def test_side_blocks_cannot_store_junk(self):
+        for _ in range(3):
+            self.mine()
+        reward = {"coinbase": 2, "to": self.bob.address, "amount": s.START_REWARD}
+        payment = self.alice.pay(self.bob.address, 1, 1, 0)
+        for txs in ([{"coinbase": 2, "junk": "x" * 10}], [{**reward, "coinbase": "x" * 10}], ["x"], [[]],
+                    [{**reward, "amount": 10 ** 30}], [reward, {**payment, "to": "x" * 10}],
+                    [reward, {**payment, "junk": 1}], [reward, {**payment, "fee": 2 ** 70}], [reward, reward]):
+            with self.subTest(txs):
+                self.rejected(self.side_block(txs), "malformed|fields|range|valid")
+        self.assertTrue(self.chain.add_block(self.side_block([reward])))
+
+    def test_biggest_possible_block_fits(self):
+        tx = self.alice.pay(self.bob.address, s.MAX_UNITS, s.MAX_UNITS, 2 ** 53)
+        tx["network"] = "n" * 40
+        block = {**s.make_genesis(), "nonce": 2 ** 64 - 1, "txs": [tx] * s.MAX_BLOCK_TXS}
+        self.assertLess(len(s.canonical(block)), s.MAX_BLOCK_BYTES)
+        self.assertLess(3 * s.MAX_BLOCK_BYTES, s.MAX_BODY + 1)
+
+    def test_full_queue_makes_room_for_a_higher_fee(self):
+        from unittest import mock
+        self.mine()
+        with mock.patch.object(s, "MAX_MEMPOOL", 3):
+            for fee in (3, 2, 4):
+                self.pay(self.alice, self.bob, 1, fee=fee * s.MIN_FEE)
+            self.mine(who=self.bob)
+            for _ in range(3):
+                self.pay(self.alice, self.bob, 1)
+            with self.assertRaisesRegex(s.NotNow, "higher fee"):
+                self.pay(self.bob, self.alice, 1)
+            self.pay(self.bob, self.alice, 1, fee=2 * s.MIN_FEE)
+            self.assertEqual(len(self.chain.mempool), 3)
+            self.assertEqual(sum(map(len, self.chain.by_sender.values())), 3)
+            self.mine()
+        self.assertFalse(self.chain.mempool)
+        self.assertEqual(self.chain.account(self.alice.address)[1], 5)
+
+    def test_message_bombs_refused(self):
+        with self.assertRaisesRegex(s.Invalid, "complicated"):
+            s.parse_json(b"[" + b"[[]]," * 100_000 + b"0]")
+        for bad in (b"[" * 10_000, b"{", b"\xff", b"1" * 10_000):
+            with self.subTest(bad[:5]), self.assertRaises(s.Invalid):
+                s.parse_json(bad)
+
+    def test_disguised_private_addresses_refused(self):
+        network = s.Network(self.chain)
+        for bad in ("[64:ff9b::7f00:1]:9444", "[64:ff9b::a00:1]:9444", "[::7f00:1]:9444",
+                    "[2002:7f00:1::1]:9444", "[2001:0:1::1]:9444"):
+            self.assertIsNone(network.usable(bad), bad)
+
+    def test_random_cheating_never_creates_coins(self):
+        import random
+        rng = random.Random(11)
+        people = [Person(i) for i in range(1, 6)]
+        numbers = [0, 1, -1, 2, s.UNIT, s.START_REWARD, s.START_REWARD + 1, s.MAX_UNITS, 2 ** 63, 2 ** 64,
+                   10 ** 40, True, None, 1.0, "1", [], {}]
+        accepted = 0
+        for step in range(1500):
+            chain = self.chain
+            block = chain.make_template(rng.choice(people).address)
+            nonces = {p: chain.account(p.address)[1] for p in people}
+            for _ in range(rng.randrange(5)):
+                payer, to = rng.choice(people), rng.choice(people)
+                have = chain.account(payer.address)[0]
+                amount = rng.choice([1, have, have + 1, have // 2 + 1, max(1, have - s.MIN_FEE)])
+                tx = payer.pay(to.address, max(1, amount), rng.choice([0, 1, s.MIN_FEE]), nonces[payer])
+                nonces[payer] += rng.choice([1, 1, 1, 0])
+                block["txs"].append(tx)
+                block["txs"][0]["amount"] += tx["fee"]
+            if rng.random() < .5:
+                tx = rng.choice(block["txs"])
+                tx[rng.choice(list(tx))] = rng.choice(numbers + [p.address for p in people])
+            if rng.random() < .1:
+                block["txs"].append(rng.choice(block["txs"]))
+            self.date(block, chain, chain.blocks[chain.tip]["time"] + rng.randrange(1, 90))
+            before = chain.tip, dict(chain.accounts), chain.height
+            try:
+                accepted += chain.add_block(solve(block))
+            except s.Invalid:
+                self.assertEqual(before, (chain.tip, chain.accounts, chain.height))
+            balances = [b for b, _ in chain.accounts.values()]
+            self.assertTrue(all(type(b) is int and b >= 0 for b in balances))
+            self.assertEqual(sum(balances), chain.height * s.START_REWARD)
+        self.assertGreater(accepted, 200)
+        self.assertLess(accepted, 1200)
+
+
+class DashboardTests(Base):
+    def test_other_websites_cannot_use_the_wallet(self):
+        wallet = s.Wallet(self.folder)
+        wallet.restore("abandon " * 11 + "about", "test password")
+        network = s.Network(self.chain)
+        miner = s.Miner(self.chain, wallet, network, True)
+        server = s.Server(("127.0.0.1", 0), s.JsonHandler)
+        port = server.server_port
+        server.RequestHandlerClass = s.dashboard_handler(self.chain, wallet, miner, network, port)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def ask(method, path, body=None, **headers):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                c.request(method, path, body, {k.replace("_", "-"): v for k, v in headers.items()})
+                reply = c.getresponse()
+                return reply.status, reply.read().decode(), dict(reply.getheaders())
+            finally:
+                c.close()
+        status, page, headers = ask("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+        self.assertNotIn("Access-Control-Allow-Origin", headers)
+        token = page.split("'X-Token':'")[1].split("'")[0]
+        self.assertEqual(ask("GET", "/", Host="evil.example")[0], 403)
+        self.assertEqual(ask("GET", "/api/status", Host="evil.example")[0], 403)
+        body = json.dumps({"password": "test password"})
+        self.assertEqual(ask("POST", "/api/wallet/reveal", body)[0], 403)
+        self.assertEqual(ask("POST", "/api/wallet/reveal", body, X_Token="0" * 32)[0], 403)
+        self.assertEqual(ask("POST", "/api/wallet/reveal", body, X_Token=token, Host="evil.example")[0], 403)
+        self.assertEqual(ask("POST", "/api/mine", '{"on":true}')[0], 403)
+        self.assertFalse(miner.wanted.is_set())
+        status, reply, _ = ask("POST", "/api/wallet/reveal", json.dumps({"password": "wrong one"}), X_Token=token)
+        self.assertEqual(status, 400)
+        self.assertNotIn("abandon", reply)
+        self.assertIn("abandon", ask("POST", "/api/wallet/reveal", body, X_Token=token)[1])
+        for secret in ("sealed", "salt", "abandon"):
+            self.assertNotIn(secret, ask("GET", "/api/status")[1])
+
+
 class DifficultyTests(unittest.TestCase):
     def test_curve(self):
         t = 2 ** 200
@@ -390,6 +528,14 @@ class WalletTests(Base):
         self.assertEqual(again.reveal("correct horse"), started["phrase"])
         with self.assertRaisesRegex(s.Invalid, "already"):
             again.begin("another password")
+        with open(wallet.path) as f:                # someone swaps in their own address
+            swapped = {**json.load(f), "address": self.bob.address}
+        elsewhere = os.path.join(self.folder, "swapped")
+        os.mkdir(elsewhere)
+        with open(os.path.join(elsewhere, "wallet.json"), "w") as f:
+            json.dump(swapped, f)
+        with self.assertRaisesRegex(s.Invalid, "damaged or changed"):
+            s.Wallet(elsewhere)
         other = os.path.join(self.folder, "new")
         os.mkdir(other)
         restored = s.Wallet(other)
@@ -425,16 +571,16 @@ class NetworkTests(Base):
         network = s.Network(self.chain, lan=True)
         for _ in range(450):
             self.mine(there)
-        self.assertEqual(network.sync(peer, set()), "connected")
+        self.assertEqual(network.sync(peer, {}), "connected")
         self.assertEqual(self.chain.tip, there.tip)
         for _ in range(250):
             self.mine()
         self.pay(self.alice, self.bob, s.UNIT)
-        network.sync(peer, set())
+        network.sync(peer, {})
         self.assertEqual(self.chain.tip, there.tip)
         self.assertEqual(list(self.chain.mempool), list(there.mempool))
         self.pay(self.alice, self.bob, s.UNIT, chain=there)
-        network.sync(peer, set())
+        network.sync(peer, {})
         self.assertEqual(len(self.chain.mempool), 2)
 
     def test_strangers_cannot_point_us_at_private_addresses(self):
@@ -504,6 +650,71 @@ class NetworkTests(Base):
             c.close()
         time.sleep(0.3)
         self.assertEqual(self.ask(peer, "GET", "/p2p/info")[0], 200)
+
+    def test_signature_floods_are_slowed(self):
+        _, _, peer = self.serve()
+        txs = [self.alice.pay(self.bob.address, 1, s.MIN_FEE, i) for i in range(500)]
+        body = json.dumps({"blocks": [], "txs": txs})
+        codes = [self.ask(peer, "POST", "/p2p/push", body)[0] for _ in range(6)]
+        self.assertEqual((codes[0], codes[-1]), (200, 429))
+
+    def test_busy_reply_arrives_even_for_big_messages(self):
+        _, network, peer = self.serve()
+        network.allow = lambda *a: False
+        for _ in range(20):
+            self.assertEqual(self.ask(peer, "POST", "/p2p/push", "x" * 1_000_000)[0], 429)
+
+    def test_bad_signature_gets_blocked(self):
+        _, network, peer = self.serve()
+        tx = {**self.alice.pay(self.bob.address, 1, s.MIN_FEE, 0), "amount": 2}
+        for _ in range(4):
+            self.ask(peer, "POST", "/p2p/push", json.dumps({"blocks": [], "txs": [tx]}))
+        self.assertTrue(network.banned("127.0.0.1"))
+
+    def evil(self, info=None, huge=False):
+        seen = []
+
+        class Evil(s.JsonHandler):
+            def get(self):
+                if self.path != "/p2p/info":
+                    return self.reply([])
+                self.reply(b"[" + b"0," * 200_000 + b"0]" if huge else info)
+
+            def post(self):
+                seen.append(self.path)
+                self.raw_body(s.MAX_BODY)
+                self.reply({"ok": True})
+        server = s.Server(("127.0.0.1", 0), Evil)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"127.0.0.1:{server.server_port}", seen
+
+    def test_huge_replies_are_cut_off(self):
+        peer, _ = self.evil(huge=True)
+        with self.assertRaisesRegex(OSError, "too large"):
+            s.Network(self.chain, lan=True).call(peer, "/p2p/info")
+
+    def test_chain_is_not_sent_again_and_again(self):
+        for _ in range(3):
+            self.mine()
+        genesis = self.chain.genesis
+        peer, seen = self.evil({"genesis": genesis, "tip": "ab" * 32, "work": "1", "locator": [genesis],
+                                "pool": self.chain.pool_digest(), "id": "x"})
+        network, memory = s.Network(self.chain, lan=True), {}
+        results = [network.sync(peer, memory) for _ in range(4)]
+        self.assertEqual(results[-1], "isn't accepting our blocks")
+        self.assertEqual(seen.count("/p2p/push"), 1)
+
+    def test_slow_nodes_do_not_hold_every_place(self):
+        network = s.Network(self.chain, lan=True)
+        for i in range(1, 30):
+            network.remember(f"10.{i}.0.1:9444")
+        for i in range(1, 9):
+            network.active[f"10.{i}.0.1:9444"], network.beats[f"10.{i}.0.1:9444"] = "connecting", time.time()
+        self.assertEqual(network.pick(), [])
+        network.beats = {p: time.time() - 1000 for p in network.beats}
+        self.assertEqual(len(network.pick()), s.MAX_OUTBOUND)
 
     def test_redirects_are_not_followed(self):
         class Trap(s.JsonHandler):

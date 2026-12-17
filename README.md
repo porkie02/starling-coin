@@ -102,7 +102,7 @@ On other systems, run `sterlingd`, or start the wallet with `--share`. At home, 
 
 - **A small network is easy to overpower.** Anyone who rents enough mining power can undo recent payments.
 - **Long splits don't heal by themselves.** A node that has been on a separate branch for more than 200 blocks must be reset: stop it, delete the `blocks-` file from its data folder, and start again. Leave `wallet.json` alone.
-- **Your computer's clock must be right**, to within five minutes.
+- **Your computer's clock must be right**, to within two minutes.
 - Connections between nodes aren't encrypted. Blocks and payments are public anyway, but others can see your IP address.
 - Every node keeps the whole chain in memory.
 - Bitcoin mining machines don't work with it. Someone with custom software and faster hardware could still out-mine everyone else.
