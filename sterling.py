@@ -42,7 +42,7 @@ except ImportError:
 import mining
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "0.7.2"
+VERSION = "0.7.3"
 
 # ---------------------------------------------------------------- network rules
 # network.json names the network and its launch. Changing it, or any rule below,
@@ -68,6 +68,7 @@ MAX_BLOCK_TXS = 1000
 MAX_BLOCK_BYTES = 500_000
 MAX_FUTURE_SECONDS = 120                # a wider limit would reward miners who lie about the time
 PAYMENT_CHECKS = 6                      # confirmations before a payment is shown as confirmed
+SPEED_BLOCKS = 30                       # blocks used to estimate the network's speed
 SETTLED_DEPTH = 20                      # how far behind the newest block checkpoints are made
 MAX_REORG = 200                         # never undo more than this many blocks
 
@@ -406,6 +407,20 @@ class Chain:
             rewards = [self.blocks[h]["txs"][0]
                        for h in self.main[max(1, self.height - MATURITY + 2):]]
             return sum(r["amount"] for r in rewards if address in (None, r["to"]))
+
+    def network_speed(self):
+        """Estimated hashes a second across every miner, or None if it's too early to say.
+
+        It compares the work in recent blocks with the time they took. Counting up to now,
+        not just to the last block, lets the figure fall when miners stop.
+        """
+        with self.lock:
+            first = self.main[max(1, self.height - SPEED_BLOCKS)] if self.height >= 5 else None
+            if not first:
+                return None
+            end = max(time.time(), self.blocks[self.tip]["time"])
+            seconds = max(1, end - self.blocks[first]["time"])
+            return int((self.work_of[self.tip] - self.work_of[first]) / seconds)
 
     def median_time(self, h):
         times = []
@@ -1502,7 +1517,7 @@ class View:
                 "name": NAME, "ticker": TICKER, "version": VERSION, "wallet": bool(wallet.address),
                 "height": chain.height, "blocks": blocks, "waiting": len(chain.mempool),
                 "mining": miner.wanted.is_set(), "blocked": miner.blocked() or miner.problem,
-                "rate": int(miner.rate), "found": miner.found, "maturity": MATURITY,
+                "rate": int(miner.rate), "network_rate": chain.network_speed(), "found": miner.found, "maturity": MATURITY,
                 "difficulty": 2 ** 256 // (target + 1),
                 "reward": format_amount(block_reward(chain.height + 1)),
                 "checkpoint": chain.checkpoint["height"] if chain.checkpoint else 0,
@@ -1661,7 +1676,7 @@ $('setup').hidden=s.wallet;$('app').hidden=!s.wallet;
 if(s.wallet){$('balance').textContent=s.balance;$('maturing').textContent=s.maturing+' '+s.ticker;$('mature').textContent='Mined coins can be spent after '+s.maturity+' blocks.';$('address').textContent=s.address;$('rate').textContent=num(s.rate);$('difficulty').textContent=num(s.difficulty);$('reward').textContent=s.reward+' '+s.ticker;$('found').textContent=num(s.found);
 $('mine').textContent=mining?'Stop mining':'Start mining';$('mine').className=mining?'plain':'';$('why').textContent=mining&&s.blocked?s.blocked:'';
 $('activity').replaceChildren(...(s.activity.length?s.activity.map(a=>row(a.slice(0,3))):[row(['Nothing yet.'])]))}
-const live=s.peers.filter(p=>p[1]==='connected').length;$('net').textContent='Block '+num(s.height)+'. '+(s.checkpoint?'Final up to block '+num(s.checkpoint)+'. ':'')+''+s.supply+' '+s.ticker+' in existence. Payments waiting: '+s.waiting+'.';$('peercount').textContent='Connected to '+live+(live===1?' node':' nodes');$('peers').replaceChildren(...(s.peers.length?s.peers.map(p=>el('li',p[0]+': '+p[1])):[el('li','No nodes to connect to yet. Add one to seeds.txt or use --peer.')]));
+const live=s.peers.filter(p=>p[1]==='connected').length;$('net').textContent='Block '+num(s.height)+'. '+(s.checkpoint?'Final up to block '+num(s.checkpoint)+'. ':'')+''+s.supply+' '+s.ticker+' in existence. Payments waiting: '+s.waiting+'. Estimated network speed: '+(s.network_rate===null?'not enough blocks yet':num(s.network_rate)+' hashes a second')+'.';$('peercount').textContent='Connected to '+live+(live===1?' node':' nodes');$('peers').replaceChildren(...(s.peers.length?s.peers.map(p=>el('li',p[0]+': '+p[1])):[el('li','No nodes to connect to yet. Add one to seeds.txt or use --peer.')]));
 const key=s.blocks[0].hash;if(key!==shown){shown=key;$('blocks').replaceChildren(...s.blocks.map(b=>{const o=el('button',num(b.height));o.className='plain';o.setAttribute('aria-label','Show block '+b.height);o.onclick=()=>openBlock(b.height);const t=document.createElement('span');t.dataset.t=b.time;return row([o,el('code',b.hash.slice(0,20)+'…'),String(b.txs),t])}))}
 document.querySelectorAll('[data-t]').forEach(e=>e.textContent=ago(+e.dataset.t))}catch(e){$('net').textContent='The wallet has stopped. Start it again, then refresh this page.'}}
 refresh();setInterval(refresh,1000);

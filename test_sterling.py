@@ -189,6 +189,20 @@ class ChainTests(Base):
         self.assertIn(("Mined", "Block 7, confirmed"), states(self.alice))
         self.assertIn(("Mined", "Block 8, 99 of 100 checks"), states(self.alice))
 
+    def test_network_speed_estimate(self):
+        from unittest import mock
+        for _ in range(4):
+            self.mine()
+        self.assertIsNone(self.chain.network_speed())
+        for _ in range(60):
+            self.mine(gap=40)
+        tip = self.chain.blocks[self.chain.tip]["time"]
+        hashes = sum(2 ** 256 // (int(self.chain.blocks[h]["target"], 16) + 1) for h in self.chain.main[-30:])
+        with mock.patch.object(s.time, "time", lambda: tip):
+            self.assertAlmostEqual(self.chain.network_speed(), hashes / (30 * 40), delta=1)
+        with mock.patch.object(s.time, "time", lambda: tip + 30 * 40):     # miners have stopped
+            self.assertAlmostEqual(self.chain.network_speed(), hashes / (60 * 40), delta=1)
+
     def test_nobody_can_mine_before_launch(self):
         block = self.chain.make_template(self.alice.address)
         self.date(block, self.chain, s.LAUNCH_TIME)

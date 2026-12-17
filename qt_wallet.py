@@ -508,7 +508,10 @@ def in_words(seconds):
 
 
 def speed(rate):
-    return f"{rate / 1e6:.2f} million" if rate >= 1e6 else f"{rate:,}"
+    for size, name in ((1e15, "quadrillion"), (1e12, "trillion"), (1e9, "billion"), (1e6, "million")):
+        if rate >= size:
+            return f"{rate / size:.2f} {name}"
+    return f"{rate:,}"
 
 
 class MainWindow(QMainWindow):
@@ -731,6 +734,11 @@ class MainWindow(QMainWindow):
         self.show_cores(self.miner.cores)
 
     def build_network(self, box):
+        self.network_rate = label("", "figure")
+        box.addWidget(self.network_rate)
+        self.network_note = label(look="soft")
+        box.addWidget(self.network_note)
+        box.addSpacing(8)
         self.supply = label()
         box.addWidget(self.supply)
         box.addSpacing(10)
@@ -817,6 +825,11 @@ class MainWindow(QMainWindow):
         self.side_mining.setText(f"Mining at {speed(rate)}/s" if rate else "Not mining")
         self.side_peers.setText("1 connection" if live == 1 else f"{live} connections")
         self.side_block.setText(busy[0].capitalize() if busy else f"Block {s['height']:,}")
+        network = s["network_rate"]
+        self.network_rate.setText("Network speed: " + ("not enough blocks yet" if network is None
+                                                       else f"{speed(network)} hashes a second"))
+        self.network_note.setText(f"An estimate for all miners together, based on the last {sterling.SPEED_BLOCKS} blocks. "
+                                  "It can be off by about a quarter, and takes a few minutes to catch up with changes.")
         self.supply.setText(f"Block {s['height']:,}. {s['supply']} {ticker} in existence. "
                             f"Payments waiting: {s['waiting']}."
                             + (f" Blocks up to {s['checkpoint']:,} are final, because the project has signed them."
