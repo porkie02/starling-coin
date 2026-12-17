@@ -4,6 +4,6 @@
   "network": "starlingcoin-mainnet",
   "launch_time": 1797537600,
   "bitcoin_block": "00000000000000000001bbb4a4d49d8d3230f4498902af62e152396b9ab46fcf",
-  "checkpoint_key": "c775ebd6ad3c39fa535eccc4df01400c52203d19d0a1e563fdfe95e77ac020b0",
+  "checkpoint_key": "502904698f987606d6aafcf83c16ec2e308dd090810f7798f0c2f1c13a4e39ee",
   "asic_mining": true
 }
