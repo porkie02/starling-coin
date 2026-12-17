@@ -1,5 +1,7 @@
 # Sterling test network
 
+<img src="assets/starling.png" width="140" alt="Starling the Sterling bird">
+
 An experimental SHA-256 coin: node, wallet and miner in one small program.
 
 **This is a test.** The coins have no value and aren't linked to the pound. The network may be reset at any time. The code hasn't had an independent security audit, so don't buy, sell or rely on these coins.

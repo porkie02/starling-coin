@@ -15,20 +15,21 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QProgressDialog, QPushButton, QSizePolicy, QSlider, QStackedWidget, QTableWidget,
     QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
+import mascot
 import mining
 import sterling
 
 TITLE = f"{sterling.NAME} test network"
 NOTICE = "Test network: these coins have no value, and the network may be reset at any time."
 
-# Ink blue and silver, with sea-glass for actions and gold for coins that aren't ready yet.
+# Starling's own colours: night purple, sea green for actions, gold for coins that aren't ready.
 THEMES = {
-    "dark": {"back": "#1b2531", "side": "#151e28", "raise": "#263342", "line": "#3a4a5b",
-             "text": "#edf2f6", "soft": "#a9b8c6", "main": "#86dcd6", "on": "#0c2a2c",
-             "hover": "#a5e8e3", "gold": "#e8bd62", "warn": "#e8bd62", "bad": "#ffa79c", "good": "#8fe0b0"},
-    "light": {"back": "#f6f8fa", "side": "#e4eaef", "raise": "#ffffff", "line": "#bccad6",
-              "text": "#15222e", "soft": "#506373", "main": "#0b5c63", "on": "#ffffff",
-              "hover": "#0e747d", "gold": "#b97f0c", "warn": "#845600", "bad": "#b3261e", "good": "#1b7a43"},
+    "dark": {"back": "#211b3a", "side": "#18132c", "raise": "#302850", "line": "#4a4070",
+             "text": "#f3f0fb", "soft": "#b9b0d6", "main": "#4fe0c0", "on": "#10262b",
+             "hover": "#86ecd5", "gold": "#ffcf4a", "warn": "#ffcf4a", "bad": "#ff9f9f", "good": "#7ee8a8"},
+    "light": {"back": "#faf9fe", "side": "#ebe7f8", "raise": "#ffffff", "line": "#c6bee0",
+              "text": "#1f1640", "soft": "#5c5280", "main": "#5a2fb4", "on": "#ffffff",
+              "hover": "#6f45c9", "gold": "#e09a00", "warn": "#7d5200", "bad": "#b3261e", "good": "#1b7a43"},
 }
 theme = dict(THEMES["dark"])            # shared by the style sheet and the hand-drawn parts
 
@@ -95,25 +96,21 @@ def use_theme(name):
     app.setStyleSheet(STYLE.format(**theme))
 
 
-def make_icon(size=256):
-    """An original coin icon, drawn here so no image files are needed."""
-    picture = QPixmap(size, size)
-    picture.fill(Qt.transparent)
-    p = QPainter(picture)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor("#0b5c63"))
-    p.drawEllipse(size * .04, size * .04, size * .92, size * .92)
-    p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(QColor("#8fe0e0"), size * .035))
-    p.drawEllipse(size * .13, size * .13, size * .74, size * .74)
-    p.setPen(Qt.NoPen)          # three linked blocks climbing across the coin
-    for i, shade in enumerate(("#8fe0e0", "#c9f2f0", "#ffffff")):
-        p.setBrush(QColor(shade))
-        p.drawRoundedRect(size * (.25 + .175 * i), size * (.555 - .13 * i), size * .15, size * .15,
-                          size * .03, size * .03)
-    p.end()
-    return picture
+def app_icon():
+    icon = QIcon()
+    for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+        icon.addPixmap(QPixmap.fromImage(mascot.picture(size)))
+    return icon
+
+
+def bird(size, tile=True):
+    """Starling as a label, drawn at double size so he stays sharp on high-resolution screens."""
+    w, picture = QLabel(), QPixmap.fromImage(mascot.picture(size * 2, tile))
+    picture.setDevicePixelRatio(2)
+    w.setPixmap(picture)
+    w.setFixedSize(size, size)
+    w.setAccessibleName("Starling the Sterling bird")
+    return w
 
 
 def load_settings(folder):
@@ -368,13 +365,10 @@ class SetupDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(32, 28, 32, 20)
         layout.setSpacing(8)
-        picture = QLabel()
-        picture.setPixmap(make_icon(96).scaled(48, 48, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        picture.setFixedSize(48, 48)
         self.title = label("Set up your wallet", "title")
         top = QHBoxLayout()
         top.setSpacing(14)
-        top.addWidget(picture)
+        top.addWidget(bird(64))
         top.addWidget(self.title, 1)
         layout.addLayout(top)
         notice = label(NOTICE)
@@ -534,15 +528,12 @@ class MainWindow(QMainWindow):
         side.setFixedWidth(212)
         menu.setContentsMargins(14, 20, 14, 18)
         menu.setSpacing(4)
-        picture = QLabel()
-        picture.setPixmap(make_icon(96).scaled(32, 32, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        picture.setFixedSize(32, 32)
         name = label(sterling.NAME)
         name.setObjectName("brand")
         brand = QHBoxLayout()
         brand.setContentsMargins(8, 0, 0, 0)
         brand.setSpacing(10)
-        brand.addWidget(picture)
+        brand.addWidget(bird(40))
         brand.addWidget(name, 1)
         menu.addLayout(brand)
         menu.addSpacing(18)
@@ -629,7 +620,12 @@ class MainWindow(QMainWindow):
         box.addWidget(label("Latest transactions", "head"))
         self.recent = table(["Type", "Amount", "State", "Date"], 2)
         self.recent.horizontalHeader().hide()
-        self.no_recent = label("Nothing yet. Start mining or share your address to get your first coins.")
+        self.no_recent, empty = QWidget(), QHBoxLayout()
+        empty.setContentsMargins(0, 0, 0, 0)
+        empty.setSpacing(16)
+        empty.addWidget(bird(120, tile=False))
+        empty.addWidget(label("Nothing in the nest yet. Start mining or share your address to get your first coins."), 1)
+        self.no_recent.setLayout(empty)
         box.addWidget(self.no_recent)
         box.addWidget(self.recent, 1)
         self.filler = QWidget()
@@ -942,7 +938,7 @@ def main():
     app = QApplication([sys.argv[0], *rest])
     app.setApplicationName(TITLE)
     app.setStyle("Fusion")
-    app.setWindowIcon(QIcon(make_icon()))
+    app.setWindowIcon(app_icon())
     use_theme("light" if load_settings(args.data).get("theme") == "light" else "dark")
     tasks = Tasks()
     try:

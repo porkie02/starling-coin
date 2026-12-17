@@ -23,7 +23,7 @@ import sterling
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = ["sterling.py", "network.json", "seeds.txt", "wordlist.txt", "test_sterling.py",
-         "setup-server.sh", "README.md", "LICENSE", "mining.py", "sterlingd.py", "sterling_qt.py", "qt_wallet.py", "sterling.spec", "build.py", "THIRD-PARTY.txt"]
+         "setup-server.sh", "README.md", "LICENSE", "mining.py", "mascot.py", "sterlingd.py", "sterling_qt.py", "qt_wallet.py", "sterling.spec", "build.py", "THIRD-PARTY.txt"]
 STAMP = (2026, 1, 1, 0, 0, 0)         # fixed, so anyone can rebuild identical files
 
 
