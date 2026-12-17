@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 
+import checkpoint
 import sterling as s
 
 
@@ -356,6 +357,187 @@ class AttackTests(Base):
             self.assertEqual(sum(balances), chain.height * s.START_REWARD)
         self.assertGreater(accepted, 200)
         self.assertLess(accepted, 1200)
+
+
+class CheckpointTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.signer = s.key_from_entropy(b"k" * 16)
+        self.saved["CHECKPOINT_KEY"] = s.CHECKPOINT_KEY
+        s.CHECKPOINT_KEY = s.public_hex(self.signer)
+
+    def sign(self, height, chain=None, key=None):
+        chain = chain or self.chain
+        return checkpoint.sign(key or self.signer, height, chain.main[height])
+
+    def same_money(self, a, b):
+        for who in (self.alice, self.bob):
+            self.assertEqual(a.account(who.address), b.account(who.address))
+
+    def test_stops_a_51_percent_attack(self):
+        attacker = s.Chain()
+        for _ in range(3):
+            attacker.add_block(self.mine())
+        for _ in range(6):
+            self.mine()
+        self.assertTrue(self.chain.add_checkpoint(self.sign(5)))
+        for _ in range(12):                     # twice the work, mined in secret
+            self.mine(attacker, self.bob)
+        good = self.chain.tip
+        with self.assertRaisesRegex(s.NotNow, "leaves out a checkpoint"):
+            for h in attacker.main[4:]:
+                self.chain.add_block(attacker.blocks[h])
+        self.assertEqual(self.chain.tip, good)
+        s.CHECKPOINT_KEY = ""                   # the same attack works without one
+        plain = s.Chain()
+        for c in (self.chain, attacker):
+            for h in c.main[1:]:
+                plain.add_block(c.blocks[h])
+        self.assertEqual(plain.tip, attacker.tip)
+
+    def test_rescues_a_node_that_followed_the_attacker(self):
+        s.MAX_REORG = 5
+        victim, network, peer = NetworkTests.serve(self)
+        for _ in range(3):
+            victim.add_block(self.mine())
+        for _ in range(20):
+            self.mine()
+        for _ in range(40):
+            self.mine(victim, self.bob)
+        self.assertGreater(victim.work_of[victim.tip], self.chain.work_of[self.chain.tip])
+        honest = s.Network(self.chain, lan=True)
+        with self.assertRaises(s.NotNow):       # too far apart to agree by themselves
+            honest.sync(peer, {})
+        self.chain.add_checkpoint(self.sign(15))
+        there, _, honest_peer = NetworkTests.serve(self)
+        there.add_checkpoint(self.sign(15))
+        for h in self.chain.main[1:]:
+            there.add_block(self.chain.blocks[h])
+        self.assertEqual(network.sync(honest_peer, {}), "connected")
+        self.assertEqual(victim.tip, self.chain.tip)
+        self.assertEqual(victim.checkpoint["height"], 15)
+        self.same_money(victim, self.chain)
+        self.mine(victim)                       # and it carries on normally
+        self.assertEqual(victim.height, 24)
+
+    def test_spreads_in_both_directions(self):
+        there, _, peer = NetworkTests.serve(self)
+        for _ in range(6):
+            there.add_block(self.mine())
+        network = s.Network(self.chain, lan=True)
+        self.chain.add_checkpoint(self.sign(3))
+        network.sync(peer, {})
+        self.assertEqual(there.checkpoint, self.chain.checkpoint)
+        there.add_checkpoint(self.sign(5))
+        network.sync(peer, {})
+        self.assertEqual(self.chain.checkpoint["height"], 5)
+
+    def test_fakes_are_ignored(self):
+        for _ in range(6):
+            self.mine()
+        good = self.sign(4)
+        other = s.key_from_entropy(b"x" * 16)
+        for bad in (self.sign(4, key=other), {**good, "height": 5}, {**good, "hash": self.chain.main[5]},
+                    {**good, "sig": "0" * 128}, {**good, "extra": 1}, {**good, "height": "4"},
+                    {**good, "height": True}, {}, [], None, "x"):
+            with self.subTest(bad):
+                self.assertFalse(self.chain.add_checkpoint(bad))
+        s.CHECKPOINT_KEY = ""
+        self.assertFalse(self.chain.add_checkpoint(good))
+        self.assertIsNone(self.chain.checkpoint)
+
+    def test_final_means_final_even_for_the_key_holder(self):
+        rival = s.Chain()
+        for _ in range(8):
+            self.mine()
+            self.mine(rival, self.bob)
+        self.chain.add_checkpoint(self.sign(5))
+        self.assertFalse(self.chain.add_checkpoint(self.sign(4)))
+        self.chain.add_checkpoint(self.sign(7, rival))      # signed, but contradicts the first
+        with self.assertRaises(s.NotNow):
+            for h in rival.main[1:]:
+                self.chain.add_block(rival.blocks[h])
+        self.assertEqual(self.chain.checkpoint["height"], 5)
+        self.chain.add_checkpoint(self.sign(8))             # an honest one still works
+        self.assertEqual(self.chain.checkpoint["height"], 8)
+
+    def test_later_contradiction_dropped_once_its_block_is_known(self):
+        rival = s.Chain()
+        for _ in range(6):
+            self.mine()
+            self.mine(rival, self.bob)
+        for h in rival.main[1:]:
+            self.chain.add_block(rival.blocks[h])           # same work, so kept to one side
+        self.chain.add_checkpoint(self.sign(4))
+        tip = self.chain.tip
+        self.chain.add_checkpoint(self.sign(6, rival))
+        self.assertEqual((self.chain.tip, self.chain.wanted), (tip, None))
+
+    def test_cannot_approve_a_cheating_block(self):
+        rival = s.Chain()
+        for _ in range(3):
+            rival.add_block(self.mine())
+        bad = rival.make_template(self.bob.address)
+        bad["txs"][0]["amount"] *= 100
+        self.date(bad, rival, rival.blocks[rival.tip]["time"] + 30)
+        solve(bad)
+        self.mine()
+        self.chain.add_block(bad)                           # a side branch, not checked yet
+        before, money = self.chain.tip, dict(self.chain.accounts)
+        self.chain.add_checkpoint(checkpoint.sign(self.signer, 4, s.block_hash(bad)))
+        self.assertEqual((self.chain.tip, self.chain.accounts), (before, money))
+        self.assertIsNone(self.chain.checkpoint)
+        self.mine()
+
+    def test_remembered_after_restart(self):
+        chain = s.Chain(self.folder)
+        attacker = s.Chain()
+        for _ in range(6):
+            self.mine(chain)
+        chain.add_checkpoint(self.sign(4, chain))
+        chain.close()
+        chain = s.Chain(self.folder)
+        self.assertEqual((chain.height, chain.checkpoint["height"]), (6, 4))
+        for _ in range(12):
+            self.mine(attacker, self.bob)
+        with self.assertRaises(s.NotNow):
+            for h in attacker.main[1:]:
+                chain.add_block(attacker.blocks[h])
+        chain.close()
+
+    def test_changing_the_key_keeps_the_chain(self):
+        from unittest import mock
+        with mock.patch.object(s, "CONFIG", {**s.CONFIG, "checkpoint_key": "ab" * 32}):
+            one = s.make_genesis()
+        with mock.patch.object(s, "CONFIG", {k: v for k, v in s.CONFIG.items() if k != "checkpoint_key"}):
+            self.assertEqual(s.make_genesis(), one)
+
+    def test_signing_tool(self):
+        path = os.path.join(self.folder, "key.json")
+        with self.assertRaisesRegex(s.Invalid, "12 characters"):
+            checkpoint.new_key(path, "short")
+        s.CHECKPOINT_KEY = checkpoint.new_key(path, "a long password")
+        with self.assertRaisesRegex(s.Invalid, "already exists"):
+            checkpoint.new_key(path, "a long password")
+        with self.assertRaisesRegex(s.Invalid, "password"):
+            checkpoint.open_key(path, "a wrong password")
+        key = checkpoint.open_key(path, "a long password")
+        self.assertEqual(s.public_hex(key), s.CHECKPOINT_KEY)
+        one, _, peer1 = NetworkTests.serve(self)
+        two, _, peer2 = NetworkTests.serve(self)
+        call = s.Network(self.chain, lan=True).call
+        self.assertIn("Waiting", checkpoint.sign_once(key, [peer1], 0, call)[1])
+        for _ in range(s.SETTLED_DEPTH + 3):
+            block = self.mine()
+            one.add_block(block)
+            two.add_block(block)
+        self.assertEqual(checkpoint.sign_once(key, [peer1, peer2], 0, call)[0], 3)
+        self.assertEqual((one.checkpoint, one.checkpoint["height"]), (two.checkpoint, 3))
+        self.assertEqual(checkpoint.sign_once(key, [peer1, peer2], 3, call), (3, None))
+        one.add_block(self.mine())
+        last, message = checkpoint.sign_once(key, [peer1, peer2], 3, call)
+        self.assertEqual(last, 3)
+        self.assertIn("don't agree", message)
 
 
 class DashboardTests(Base):

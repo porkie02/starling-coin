@@ -81,6 +81,7 @@ In the app, **Help > About** shows the exact folder.
 | Premine | None |
 | Mined coins can be spent after | 100 confirmations, about 50 minutes |
 | Deepest rewrite a node accepts | 200 blocks, about 100 minutes |
+| Signed checkpoints | 20 blocks back, when the project has switched them on |
 | Smallest fee | 0.001 STER (each node can choose) |
 | Payments | Ed25519 signatures |
 
@@ -98,9 +99,18 @@ On a fresh rented server, add `--firewall` to block every other incoming port ex
 
 On other systems, run `sterlingd`, or start the wallet with `--share`. At home, also forward port 9444 on your router. Sharing exposes blocks and payments, never your wallet.
 
+## Checkpoints
+
+A small coin is easy to overpower, so the project can sign blocks as final. Nodes then refuse any chain that leaves out a signed block, even one with more work.
+
+- **What the key can do:** settle which chain is right. Whoever holds it has the final say in a dispute, so this is a central control.
+- **What it can't do:** create, move or freeze coins, approve a block that breaks the rules, or overrule an earlier checkpoint.
+- **What it doesn't cover:** the newest blocks. Checkpoints are made 20 blocks back, every few minutes, so wait for about 30 confirmations before relying on a payment. The **Network** screen shows which blocks are final.
+- **How to turn it off:** set `checkpoint_key` to `""` in `network.json`. The plan is to remove checkpoints once the network is big enough to protect itself.
+
 ## Known limits
 
-- **A small network is easy to overpower.** Anyone who rents enough mining power can undo recent payments.
+- **A small network is easy to overpower.** Anyone who rents enough mining power can undo recent payments that aren't covered by a checkpoint yet.
 - **Long splits don't heal by themselves.** A node that has been on a separate branch for more than 200 blocks must be reset: stop it, delete the `blocks-` file from its data folder, and start again. Leave `wallet.json` alone.
 - **Your computer's clock must be right**, to within two minutes.
 - Connections between nodes aren't encrypted. Blocks and payments are public anyway, but others can see your IP address.

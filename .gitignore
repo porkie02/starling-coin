@@ -12,3 +12,6 @@ blocks-*.jsonl
 # Private launch notes
 LAUNCH.md
 bitcointalk-post.txt
+# Never commit the checkpoint key
+checkpoint-key*.json
+checkpoint-*.json

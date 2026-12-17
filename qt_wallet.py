@@ -818,7 +818,9 @@ class MainWindow(QMainWindow):
         self.side_peers.setText("1 connection" if live == 1 else f"{live} connections")
         self.side_block.setText(busy[0].capitalize() if busy else f"Block {s['height']:,}")
         self.supply.setText(f"Block {s['height']:,}. {s['supply']} {ticker} in existence. "
-                            f"Payments waiting: {s['waiting']}.")
+                            f"Payments waiting: {s['waiting']}."
+                            + (f" Blocks up to {s['checkpoint']:,} are final, because the project has signed them."
+                               if s["checkpoint"] else ""))
         self.peers.setText("\n".join(f"{p}: {state}" for p, state in s["peers"]) or "No nodes to connect to yet.")
         fill(self.blocks, [[f"{b['height']:,}", b["hash"], b["txs"],
                             time.strftime("%d %b %H:%M:%S", time.localtime(b["time"]))] for b in s["blocks"]])

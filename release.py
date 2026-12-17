@@ -23,7 +23,7 @@ import sterling
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = ["sterling.py", "network.json", "seeds.txt", "wordlist.txt", "test_sterling.py",
-         "setup-server.sh", "README.md", "LICENSE", "mining.py", "mascot.py", "sterlingd.py", "sterling_qt.py", "qt_wallet.py", "sterling.spec", "build.py", "THIRD-PARTY.txt"]
+         "setup-server.sh", "README.md", "LICENSE", "mining.py", "mascot.py", "checkpoint.py", "sterlingd.py", "sterling_qt.py", "qt_wallet.py", "sterling.spec", "build.py", "THIRD-PARTY.txt"]
 STAMP = (2026, 1, 1, 0, 0, 0)         # fixed, so anyone can rebuild identical files
 
 
@@ -85,7 +85,11 @@ def main():
     p.add_argument("--seed", action="append", required=True, help="one of your servers (repeatable)")
     p.add_argument("--name", default=sterling.NAME)
     p.add_argument("--ticker", default=sterling.TICKER)
+    p.add_argument("--checkpoint-key", default=sterling.CHECKPOINT_KEY,
+                   help="public key from 'checkpoint.py new-key'")
     a = p.parse_args()
+    if a.checkpoint_key and not sterling.is_hex(a.checkpoint_key, 64):
+        p.error("--checkpoint-key should be 64 characters, using 0-9 and a-f")
     if not re.fullmatch(r"[a-z0-9-]{3,40}", a.network):
         p.error("--network can use lower-case letters, numbers and hyphens")
     if not re.fullmatch(r"[A-Za-z0-9 ]{2,30}", a.name) or not re.fullmatch(r"[A-Za-z0-9]{2,8}", a.ticker):
@@ -104,7 +108,8 @@ def main():
         print("Warning: launch is over 3 hours away. A short gap gives nobody time to mine ahead.")
 
     config = {"name": a.name, "ticker": a.ticker, "network": a.network,
-              "launch_time": launch, "bitcoin_block": a.bitcoin_block}
+              "launch_time": launch, "bitcoin_block": a.bitcoin_block,
+              "checkpoint_key": a.checkpoint_key}
     contents = {}
     for name in FILES:
         with open(os.path.join(HERE, name), "rb") as f:

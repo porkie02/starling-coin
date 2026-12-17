@@ -4,5 +4,6 @@
   "genesis_ticker": "tSTER",
   "network": "sterling-rehearsal",
   "launch_time": 1797422700,
-  "bitcoin_block": ""
+  "bitcoin_block": "",
+  "checkpoint_key": ""
 }

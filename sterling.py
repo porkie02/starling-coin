@@ -42,7 +42,7 @@ except ImportError:
 import mining
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 # ---------------------------------------------------------------- network rules
 # network.json names the network and its launch. Changing it, or any rule below,
@@ -54,6 +54,9 @@ TICKER = CONFIG["ticker"]
 NETWORK = CONFIG["network"]
 LAUNCH_TIME = CONFIG["launch_time"]     # no block may be dated before this
 
+# Public half of the project's checkpoint key, or "" for none. See "Checkpoints" below.
+CHECKPOINT_KEY = CONFIG.get("checkpoint_key", "")
+
 UNIT = 100_000_000                      # 1 coin = 100,000,000 units
 START_REWARD = 50 * UNIT
 HALVING_INTERVAL = 1_000_000            # at most ~100 million coins
@@ -64,6 +67,7 @@ MATURITY = 100                          # confirmations before mined coins can b
 MAX_BLOCK_TXS = 1000
 MAX_BLOCK_BYTES = 500_000
 MAX_FUTURE_SECONDS = 120                # a wider limit would reward miners who lie about the time
+SETTLED_DEPTH = 20                      # how far behind the newest block checkpoints are made
 MAX_REORG = 200                         # never undo more than this many blocks
 
 # Local policy. Nodes can differ on these without splitting the network.
@@ -295,8 +299,33 @@ def make_genesis():
     # keeps the original as "genesis_ticker", so the chain itself doesn't change.
     identity = dict(CONFIG)
     identity["ticker"] = identity.pop("genesis_ticker", identity["ticker"])
+    identity.pop("checkpoint_key", None)    # so the key can be replaced or removed later
     return {"prev": "00" * 32, "merkle": sha256d(canonical(identity)).hex(), "time": LAUNCH_TIME,
             "target": f"{EASIEST_TARGET:064x}", "nonce": 0, "txs": []}
+
+
+# ----------------------------------------------------------------- checkpoints
+# A checkpoint is a block the project has signed as final. Nodes won't follow a chain that
+# leaves it out, even one with more work, which protects a small coin from 51% attacks.
+# The key can settle which chain is right. It can't create, move or freeze coins, because
+# every block still has to pass all the usual rules.
+
+def checkpoint_bytes(height, h):
+    return b"sterling checkpoint 1\n" + canonical(
+        {"genesis": block_hash(make_genesis()), "height": height, "hash": h})
+
+
+def is_checkpoint(c):
+    """True only if it's signed by the key in network.json."""
+    if not (CHECKPOINT_KEY and isinstance(c, dict) and set(c) == {"height", "hash", "sig"}
+            and is_int(c["height"], 1, 2 ** 53) and is_hex(c["hash"], 64) and is_hex(c["sig"], 128)):
+        return False
+    try:
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(CHECKPOINT_KEY)).verify(
+            bytes.fromhex(c["sig"]), checkpoint_bytes(c["height"], c["hash"]))
+        return True
+    except (InvalidSignature, ValueError):
+        return False
 
 
 BLOCK_FIELDS = {"prev", "merkle", "time", "target", "nonce", "txs"}
@@ -319,6 +348,9 @@ class Chain:
         self.by_sender = {}
         self.dropped = []
         self.bad = set()
+        self.checkpoint = None      # newest signed block on our chain
+        self.wanted = None          # a newer signed block that we don't have yet
+        self.checkpoint_path = os.path.join(folder, f"checkpoint-{self.genesis[:12]}.json") if folder else None
         self.version = 0            # goes up whenever the tip or waiting payments change
         self.on_change = lambda: None
         self._digest = (None, None)
@@ -329,6 +361,11 @@ class Chain:
 
     def _load(self):
         damaged = False
+        try:        # before the blocks, so that we follow the right chain from the start
+            with open(self.checkpoint_path, encoding="utf-8") as f:
+                self.add_checkpoint(json.load(f))
+        except (OSError, ValueError, RecursionError):
+            pass
         if os.path.exists(self.path):
             with open(self.path, "rb") as f:
                 for line in f:
@@ -412,8 +449,11 @@ class Chain:
             fork = parent
             while not self.is_main(fork):
                 fork = self.blocks[fork]["prev"]
+            if self.checkpoint and self.height_of[fork] < self.checkpoint["height"]:
+                raise NotNow("Block leaves out a checkpoint.")
             undone = self.main[self.height_of[fork] + 1:]
-            if len(undone) > MAX_REORG or any(b not in self.undo for b in undone):
+            # Deep changes are allowed only while we look for a checkpoint we're missing.
+            if not self.wanted and (len(undone) > MAX_REORG or any(b not in self.undo for b in undone)):
                 raise NotNow("Block splits from our chain too far back.")
             # A block on a side branch is stored before its payments are fully checked,
             # so make sure now that it can't be used to fill memory with junk.
@@ -431,6 +471,8 @@ class Chain:
             moved = self.work_of[h] > self.work_of[self.tip]
             if moved:
                 self._switch_to(h)
+            if self.wanted:
+                moved = self._follow_wanted() or moved
             if save and self.file:
                 self.file.write(canonical(block) + b"\n")
                 self.file.flush()
@@ -447,14 +489,17 @@ class Chain:
         fork = self.height_of[h]
         replaced = self.main[fork + 1:]
         # Work on a copy of only what changes, so a bad branch leaves nothing behind.
-        view, undo = {}, {}
-        for h in reversed(replaced):
-            view.update(self.undo[h])
+        view, undo, accounts, todo = {}, {}, self.accounts, branch
+        if all(h in self.undo for h in replaced):
+            for h in reversed(replaced):
+                view.update(self.undo[h])
+        else:                       # too far back to undo, so work everything out again
+            accounts, todo = {}, self.main[1:fork + 1] + branch
 
         def read(address):
-            return view.get(address) or self.accounts.get(address, (0, 0))
+            return view.get(address) or accounts.get(address, (0, 0))
 
-        for h in branch:
+        for h in todo:
             try:
                 changes = self._changes_from(self.blocks[h], self.height_of[h], read)
             except Invalid:
@@ -462,13 +507,15 @@ class Chain:
                 raise
             undo[h] = {address: read(address) for address in changes}
             view.update(changes)
-        self.accounts.update(view)
+        accounts.update(view)
+        self.accounts = accounts
         self.main = self.main[:fork + 1] + branch
         for h in replaced:
-            del self.undo[h]
+            self.undo.pop(h, None)
         self.undo.update(undo)
         keep = 2 * MAX_REORG        # spare room, as a heavier branch can be shorter
-        for h in self.main[max(1, fork - keep):max(1, self.height - keep)]:
+        first = 1 if len(todo) > len(branch) else max(1, fork - keep)
+        for h in self.main[first:max(1, self.height - keep)]:
             self.undo.pop(h, None)
 
         waiting = [tx for h in replaced for tx in self.blocks[h]["txs"][1:]]
@@ -519,6 +566,56 @@ class Chain:
         if len(self.bad) > 10_000:
             self.bad.clear()
         self.bad |= doomed
+
+    # -- checkpoints
+    def add_checkpoint(self, c):
+        """Take a signed checkpoint if it's newer than ours. Returns True if it was news."""
+        with self.lock:
+            newest = self.wanted or self.checkpoint
+            if not isinstance(c, dict) or not is_int(c.get("height"), 1, 2 ** 53):
+                return False
+            if newest and c["height"] <= newest["height"] or not is_checkpoint(c):
+                return False
+            self.wanted = c
+            self._follow_wanted()
+            self.version += 1
+        self.on_change()
+        return True
+
+    def _follow_wanted(self):
+        """Once we have the signed block, make sure we're on a chain that includes it."""
+        c, switched = self.wanted, False
+        h = c["hash"]
+        if h not in self.blocks:
+            return False
+        ancestor = h
+        while self.checkpoint and self.height_of[ancestor] > self.checkpoint["height"]:
+            ancestor = self.blocks[ancestor]["prev"]
+        if self.height_of[h] != c["height"] or (self.checkpoint and ancestor != self.checkpoint["hash"]):
+            self.wanted = None      # final means final: a later one can't overrule it
+            print("Ignored a checkpoint that doesn't follow on from the last one.", flush=True)
+            return False
+        while h in self.blocks and not self.is_main(h):
+            family, best = {h}, h
+            for other, block in self.blocks.items():    # parents come before children
+                if block["prev"] in family:
+                    family.add(other)
+                    if self.work_of[other] > self.work_of[best]:
+                        best = other
+            try:
+                self._switch_to(best)
+                switched = True
+            except Invalid:
+                pass                # that branch has been forgotten, so try the next best
+        if h in self.blocks:
+            self.checkpoint = c
+            if self.checkpoint_path:
+                try:
+                    write_private(self.checkpoint_path, canonical(c))
+                except OSError:
+                    pass            # other nodes will send it again
+        self.wanted = None
+        return switched
 
     # -- waiting payments
     def next_nonce(self, public_key):
@@ -1007,14 +1104,22 @@ class Network:
             return "different network"
         if info["id"] == self.id:
             return "this is me"
+        theirs = info.get("checkpoint")
+        if theirs:
+            chain.add_checkpoint(theirs)    # ignored unless it's newer and properly signed
+        ours = chain.wanted or chain.checkpoint
+        if ours and "checkpoint" in info and (not theirs or theirs["height"] < ours["height"]):
+            self.call(peer, "/p2p/checkpoint", ours)
+        missing_checkpoint = bool(chain.wanted)
         if info["tip"] != chain.tip:
             their_work, our_work = int(info["work"]), chain.work_of[chain.tip]
-            locator = chain.locator() if their_work > our_work else info["locator"]
+            pull = their_work > our_work or missing_checkpoint
+            locator = chain.locator() if pull else info["locator"]
             if not isinstance(locator, list) or not all(is_hex(h, 64) for h in locator[:100]):
                 raise Invalid("Locator is malformed.")
             sent = False
-            while their_work != our_work:
-                if their_work > our_work:
+            while pull or their_work != our_work:
+                if pull:
                     batch = self.call(peer, "/p2p/blocks", {"locator": locator})
                     if not isinstance(batch, list):
                         raise Invalid("Reply is malformed.")
@@ -1058,12 +1163,12 @@ class Network:
     def work_with(self, peer):
         """One thread per connected node, so a slow one can't hold up the others."""
         trusted, host = peer in self.trusted, split_peer(peer)[0]
-        fails, rounds, memory = 0, 0, {}
+        fails, stuck, rounds, memory = 0, 0, 0, {}
         while True:
             version, pause = self.chain.version, 3
             try:
                 status = self.sync(peer, memory)
-                fails = 0
+                fails = stuck = 0
                 if status == "this is me":
                     self.own.add(peer)
                 if status == "isn't accepting our blocks":
@@ -1087,6 +1192,11 @@ class Network:
                 status, pause = "busy", 5
             except NotNow as e:
                 status, pause = f"on a different branch: {e}", 15
+                stuck += 1
+                if stuck >= 20 and not trusted:     # give the place to a node we agree with
+                    with self.lock:
+                        self.book.pop(peer, None)
+                    break
             except Invalid:
                 status, pause = "sent invalid data", 60
                 if not trusted:
@@ -1264,7 +1374,8 @@ class JsonHandler(BaseHTTPRequestHandler):
 
 def p2p_handler(chain, network):
     """The public side. It knows nothing about the wallet."""
-    costs = {"/p2p/blocks": 10, "/p2p/push": 2, "/p2p/pool": 3, "/p2p/hello": 20}
+    costs = {"/p2p/blocks": 10, "/p2p/push": 2, "/p2p/pool": 3, "/p2p/hello": 20,
+             "/p2p/checkpoint": 5}
 
     class Handler(JsonHandler):
         def get(self):
@@ -1272,7 +1383,10 @@ def p2p_handler(chain, network):
                 return self.reply({"error": "Slow down."}, 429)
             if self.path == "/p2p/info":
                 with chain.lock:
-                    info = {"genesis": chain.genesis, "tip": chain.tip, "height": chain.height,
+                    settled = chain.height - SETTLED_DEPTH
+                    info = {"checkpoint": chain.wanted or chain.checkpoint,
+                            "settled": [settled, chain.main[settled]] if settled > 0 else None,
+                            "genesis": chain.genesis, "tip": chain.tip, "height": chain.height,
                             "work": str(chain.work_of[chain.tip]), "locator": chain.locator(),
                             "pool": chain.pool_digest(), "id": network.id, "version": VERSION}
                 self.reply(info)
@@ -1307,6 +1421,10 @@ def p2p_handler(chain, network):
                 if not is_int(data["port"], 1024, 65535):
                     raise Invalid("Port is out of range.")
                 self.reply({"listed": network.hello(ip, data["port"])})
+            elif self.path == "/p2p/checkpoint":
+                chain.add_checkpoint(data)
+                current = chain.wanted or chain.checkpoint
+                self.reply({"height": current["height"] if current else 0})
             else:
                 self.reply({"error": "Not found."}, 404)
 
@@ -1384,6 +1502,7 @@ class View:
                 "rate": int(miner.rate), "found": miner.found, "maturity": MATURITY,
                 "difficulty": 2 ** 256 // (target + 1),
                 "reward": format_amount(block_reward(chain.height + 1)),
+                "checkpoint": chain.checkpoint["height"] if chain.checkpoint else 0,
                 "supply": format_amount(sum(b for b, _ in chain.accounts.values()) + chain.maturing()),
                 "peers": [[p, s] for p, s in list(self.network.active.items())]}
             if wallet.address:
@@ -1539,7 +1658,7 @@ $('setup').hidden=s.wallet;$('app').hidden=!s.wallet;
 if(s.wallet){$('balance').textContent=s.balance;$('maturing').textContent=s.maturing+' '+s.ticker;$('mature').textContent='Mined coins can be spent after '+s.maturity+' blocks.';$('address').textContent=s.address;$('rate').textContent=num(s.rate);$('difficulty').textContent=num(s.difficulty);$('reward').textContent=s.reward+' '+s.ticker;$('found').textContent=num(s.found);
 $('mine').textContent=mining?'Stop mining':'Start mining';$('mine').className=mining?'plain':'';$('why').textContent=mining&&s.blocked?s.blocked:'';
 $('activity').replaceChildren(...(s.activity.length?s.activity.map(a=>row(a.slice(0,3))):[row(['Nothing yet.'])]))}
-const live=s.peers.filter(p=>p[1]==='connected').length;$('net').textContent='Block '+num(s.height)+'. '+s.supply+' '+s.ticker+' in existence. Payments waiting: '+s.waiting+'.';$('peercount').textContent='Connected to '+live+(live===1?' node':' nodes');$('peers').replaceChildren(...(s.peers.length?s.peers.map(p=>el('li',p[0]+': '+p[1])):[el('li','No nodes to connect to yet. Add one to seeds.txt or use --peer.')]));
+const live=s.peers.filter(p=>p[1]==='connected').length;$('net').textContent='Block '+num(s.height)+'. '+(s.checkpoint?'Final up to block '+num(s.checkpoint)+'. ':'')+''+s.supply+' '+s.ticker+' in existence. Payments waiting: '+s.waiting+'.';$('peercount').textContent='Connected to '+live+(live===1?' node':' nodes');$('peers').replaceChildren(...(s.peers.length?s.peers.map(p=>el('li',p[0]+': '+p[1])):[el('li','No nodes to connect to yet. Add one to seeds.txt or use --peer.')]));
 const key=s.blocks[0].hash;if(key!==shown){shown=key;$('blocks').replaceChildren(...s.blocks.map(b=>{const o=el('button',num(b.height));o.className='plain';o.setAttribute('aria-label','Show block '+b.height);o.onclick=()=>openBlock(b.height);const t=document.createElement('span');t.dataset.t=b.time;return row([o,el('code',b.hash.slice(0,20)+'…'),String(b.txs),t])}))}
 document.querySelectorAll('[data-t]').forEach(e=>e.textContent=ago(+e.dataset.t))}catch(e){$('net').textContent='The wallet has stopped. Start it again, then refresh this page.'}}
 refresh();setInterval(refresh,1000);
