@@ -121,6 +121,9 @@ class Crew:
         Raises EOFError or OSError if a process has died.
         """
         winner = None
+        # On Windows, a process that dies while starting doesn't close its pipe, so ask directly.
+        if not all(process.is_alive() for process, _ in self.members):
+            raise EOFError("a mining process ended unexpectedly")
         for pipe in wait([pipe for _, pipe in self.members], timeout):
             number, found, hashes = pipe.recv()
             self.history.append((time.monotonic(), hashes))

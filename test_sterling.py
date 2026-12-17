@@ -31,6 +31,11 @@ class Person:
         return s.Wallet.pay(None, self.key, to, amount, fee, nonce)
 
 
+def mock_wallet(person):
+    from types import SimpleNamespace
+    return SimpleNamespace(address=person.address, public=person.public)
+
+
 class Base(unittest.TestCase):
     CHANGES = {"EASIEST_TARGET": 2 ** 252 - 1, "MATURITY": 1}
 
@@ -135,6 +140,29 @@ class ChainTests(Base):
         easier["target"] = f"{s.EASIEST_TARGET:064x}"
         self.rejected(solve(easier), "difficulty")
         self.assertTrue(self.chain.add_block(good))
+
+    def test_renaming_the_ticker_keeps_the_chain(self):
+        from unittest import mock
+        old = {"name": "X", "ticker": "tOLD", "network": "x", "launch_time": 1}
+        new = {**old, "ticker": "NEW", "genesis_ticker": "tOLD"}
+        with mock.patch.object(s, "CONFIG", old):
+            before = s.make_genesis()
+        with mock.patch.object(s, "CONFIG", new):
+            self.assertEqual(s.make_genesis(), before)
+        with mock.patch.object(s, "CONFIG", {**old, "ticker": "NEW"}):
+            self.assertNotEqual(s.make_genesis(), before)
+
+    def test_maturity_track(self):
+        s.MATURITY = 5
+        wallet = mock_wallet(self.alice)
+        view = s.View(self.chain, wallet, s.Miner(self.chain, wallet, None, True), s.Network(self.chain))
+        self.assertEqual(view.status()["track"], [])
+        for who in (self.alice, self.bob, self.alice, self.bob):
+            self.mine(who=who)
+        status = view.status()
+        self.assertEqual((status["track"], status["next_amount"]), ([4, 2], "50.00"))
+        self.mine(who=self.bob)
+        self.assertEqual((view.status()["track"], view.status()["balance"]), ([3], "50.00"))
 
     def test_nobody_can_mine_before_launch(self):
         block = self.chain.make_template(self.alice.address)
@@ -296,6 +324,15 @@ class MiningTests(Base):
         self.assertEqual([p.is_alive() for p in processes], [True, False, False])
         crew.resize(0)
         self.assertFalse(any(p.is_alive() for p in processes))
+
+    def test_process_that_dies_while_starting_is_noticed(self):
+        crew = s.mining.Crew()
+        self.addCleanup(crew.resize, 0)
+        crew.resize(2)
+        crew.members[0][0].kill()               # almost certainly before it has loaded
+        with self.assertRaises((EOFError, OSError)):
+            for _ in range(100):
+                crew.collect(0.1)
 
     def test_miner_changes_cores_stops_and_survives_a_crash(self):
         import multiprocessing

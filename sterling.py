@@ -40,7 +40,7 @@ except ImportError:
 import mining
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 # ---------------------------------------------------------------- network rules
 # network.json names the network and its launch. Changing it, or any rule below,
@@ -263,7 +263,11 @@ def adjust_target(target, seconds):
 
 
 def make_genesis():
-    return {"prev": "00" * 32, "merkle": sha256d(canonical(CONFIG)).hex(), "time": LAUNCH_TIME,
+    # The settings identify the network. If the ticker is renamed after launch, network.json
+    # keeps the original as "genesis_ticker", so the chain itself doesn't change.
+    identity = dict(CONFIG)
+    identity["ticker"] = identity.pop("genesis_ticker", identity["ticker"])
+    return {"prev": "00" * 32, "merkle": sha256d(canonical(identity)).hex(), "time": LAUNCH_TIME,
             "target": f"{EASIEST_TARGET:064x}", "nonce": 0, "txs": []}
 
 
@@ -1291,7 +1295,13 @@ class View:
                 pending = [sent(tx, "Waiting") for tx in chain.by_sender.get(wallet.public, [])]
                 failed = [sent(tx, "Failed: " + why) for tx, why in chain.dropped
                           if tx["from"] == wallet.public][-3:]
+                # Confirmations so far for each of our rewards that can't be spent yet.
+                rewards = [(chain.height - i + 1, chain.blocks[chain.main[i]]["txs"][0])
+                           for i in range(max(1, chain.height - MATURITY + 2), chain.height + 1)]
+                mine = [(checks, r["amount"]) for checks, r in rewards if r["to"] == wallet.address]
                 result.update(address=wallet.address,
+                              track=[checks for checks, _ in mine],
+                              next_amount=format_amount(mine[0][1]) if mine else None,
                               balance=format_amount(chain.account(wallet.address)[0]),
                               maturing=format_amount(chain.maturing(wallet.address)),
                               activity=pending + failed[::-1] + self.activity())

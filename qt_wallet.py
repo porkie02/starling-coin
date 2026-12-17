@@ -7,20 +7,92 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QFontDatabase, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QDialog, QFileDialog, QFormLayout,
-    QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow,
-    QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton, QSpinBox, QStackedWidget, QTableWidget,
+    QAbstractItemView, QApplication, QButtonGroup, QDialog, QFileDialog, QFrame, QGridLayout,
+    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
+    QPlainTextEdit, QProgressDialog, QPushButton, QSizePolicy, QSlider, QStackedWidget, QTableWidget,
     QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 import mining
 import sterling
 
 TITLE = f"{sterling.NAME} test network"
-COLUMNS = {"activity": ["Date", "Type", "Address", "State", f"Amount ({sterling.TICKER})"],
-           "blocks": ["Block", "Hash", "Transactions", "Found"]}
+NOTICE = "Test network: these coins have no value, and the network may be reset at any time."
+
+# Ink blue and silver, with sea-glass for actions and gold for coins that aren't ready yet.
+THEMES = {
+    "dark": {"back": "#1b2531", "side": "#151e28", "raise": "#263342", "line": "#3a4a5b",
+             "text": "#edf2f6", "soft": "#a9b8c6", "main": "#86dcd6", "on": "#0c2a2c",
+             "hover": "#a5e8e3", "gold": "#e8bd62", "warn": "#e8bd62", "bad": "#ffa79c", "good": "#8fe0b0"},
+    "light": {"back": "#f6f8fa", "side": "#e4eaef", "raise": "#ffffff", "line": "#bccad6",
+              "text": "#15222e", "soft": "#506373", "main": "#0b5c63", "on": "#ffffff",
+              "hover": "#0e747d", "gold": "#b97f0c", "warn": "#845600", "bad": "#b3261e", "good": "#1b7a43"},
+}
+theme = dict(THEMES["dark"])            # shared by the style sheet and the hand-drawn parts
+
+STYLE = """
+* {{ font-size: 14px; color: {text}; }}
+QMainWindow, QDialog, QMessageBox, QInputDialog, QProgressDialog, QStackedWidget, #page {{ background: {back}; }}
+#side {{ background: {side}; }}
+#brand {{ font-size: 17px; font-weight: 600; }}
+#notice {{ color: {warn}; font-size: 13px; }}
+QLabel {{ background: transparent; }}
+QLabel[look="title"] {{ font-size: 24px; font-weight: 600; }}
+QLabel[look="head"] {{ font-size: 16px; font-weight: 600; }}
+QLabel[look="huge"] {{ font-size: 52px; font-weight: 300; }}
+QLabel[look="unit"] {{ font-size: 20px; color: {soft}; padding-bottom: 8px; }}
+QLabel[look="figure"] {{ font-size: 20px; }}
+QLabel[look="soft"] {{ color: {soft}; font-size: 13px; }}
+QLabel[tone="bad"] {{ color: {bad}; }}
+QLabel[tone="good"] {{ color: {good}; }}
+QPushButton {{ background: transparent; border: 1px solid {line}; border-radius: 6px; padding: 9px 18px; }}
+QPushButton:hover {{ border-color: {main}; }}
+QPushButton:focus {{ border: 2px solid {main}; padding: 8px 17px; }}
+QPushButton:disabled {{ color: {soft}; }}
+QPushButton[look="main"] {{ background: {main}; color: {on}; border-color: {main}; font-weight: 600; }}
+QPushButton[look="main"]:hover {{ background: {hover}; }}
+QPushButton[look="main"]:focus {{ border: 2px solid {text}; }}
+QPushButton[look="main"]:disabled {{ background: {line}; color: {soft}; border-color: {line}; }}
+QPushButton[look="nav"] {{ border: 2px solid transparent; border-radius: 6px; padding: 9px 12px; text-align: left; color: {soft}; }}
+QPushButton[look="nav"]:hover {{ color: {text}; }}
+QPushButton[look="nav"]:checked {{ background: {raise}; color: {text}; font-weight: 600; }}
+QPushButton[look="nav"]:focus {{ border: 2px solid {main}; }}
+QLineEdit, QPlainTextEdit {{ background: {raise}; border: 1px solid {line}; border-radius: 6px; padding: 9px 11px;
+    selection-background-color: {main}; selection-color: {on}; }}
+QLineEdit:focus, QPlainTextEdit:focus {{ border: 2px solid {main}; padding: 8px 10px; }}
+#word {{ background: {raise}; border-radius: 6px; padding: 10px 12px; font-size: 16px; }}
+QTableWidget {{ background: transparent; border: none; outline: none; selection-background-color: {raise}; selection-color: {text}; }}
+QTableWidget::item {{ border-bottom: 1px solid {line}; padding: 0 10px 0 0; }}
+QTableWidget:focus {{ border-left: 2px solid {main}; }}
+QHeaderView, QHeaderView::section {{ background: transparent; border: none; color: {soft}; font-size: 13px; padding: 0 10px 0 1px; }}
+QTableCornerButton::section {{ background: transparent; border: none; }}
+QTabWidget::pane {{ border: none; border-top: 1px solid {line}; padding-top: 14px; }}
+QTabBar {{ background: transparent; }}
+QTabBar::tab {{ background: transparent; color: {soft}; padding: 10px 4px; margin-right: 24px; border-bottom: 3px solid transparent; }}
+QTabBar::tab:selected {{ color: {text}; border-bottom: 3px solid {main}; }}
+QTabBar::tab:focus {{ color: {main}; }}
+QSlider {{ min-height: 26px; }}
+QSlider::groove:horizontal {{ height: 6px; background: {line}; border-radius: 3px; }}
+QSlider::sub-page:horizontal {{ background: {main}; border-radius: 3px; }}
+QSlider::handle:horizontal {{ width: 18px; margin: -7px 0; border-radius: 9px; background: {main}; border: 1px solid {back}; }}
+QSlider::handle:horizontal:focus {{ border: 3px solid {text}; width: 14px; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
+QScrollBar::handle:vertical {{ background: {line}; border-radius: 5px; min-height: 30px; }}
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ background: none; height: 0; }}
+QToolTip {{ background: {raise}; color: {text}; border: 1px solid {line}; padding: 4px; }}
+QProgressBar {{ background: {line}; border: none; border-radius: 3px; max-height: 6px; }}
+QProgressBar::chunk {{ background: {main}; border-radius: 3px; }}
+"""
+
+
+def use_theme(name):
+    theme.update(THEMES[name])
+    app = QApplication.instance()
+    scheme = Qt.ColorScheme.Dark if name == "dark" else Qt.ColorScheme.Light
+    app.styleHints().setColorScheme(scheme)     # also colours the window's title bar
+    app.setStyleSheet(STYLE.format(**theme))
 
 
 def make_icon(size=256):
@@ -80,17 +152,31 @@ class Tasks(QObject):
         threading.Thread(target=go, daemon=True).start()
 
 
-def label(text="", bold=False, size=0, select=False):
+def label(text="", look=None, select=False):
     w = QLabel(text)
     w.setTextFormat(Qt.PlainText)
     w.setWordWrap(True)
-    font = w.font()
-    font.setBold(bold)
-    if size:
-        font.setPointSizeF(font.pointSizeF() * size)
-    w.setFont(font)
+    if look:
+        w.setProperty("look", look)
     if select:
         w.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+    return w
+
+
+def say(w, text, tone=""):
+    w.setText(text)
+    if w.property("tone") != tone:
+        w.setProperty("tone", tone)
+        w.style().unpolish(w)
+        w.style().polish(w)
+
+
+def button(text, action, look=None):
+    w = QPushButton(text)
+    w.setCursor(Qt.PointingHandCursor)
+    if look:
+        w.setProperty("look", look)
+    w.clicked.connect(lambda: action())
     return w
 
 
@@ -100,19 +186,45 @@ def password_box():
     return w
 
 
-def table(kind, stretch):
-    w = QTableWidget(0, len(COLUMNS[kind]))
-    w.setHorizontalHeaderLabels(COLUMNS[kind])
+def field(box, text, w):
+    """A label above its input, linked for screen readers."""
+    title = label(text)
+    title.setBuddy(w)
+    w.setAccessibleName(text)
+    box.addWidget(title)
+    box.addWidget(w)
+    box.addSpacing(10)
+
+
+def in_row(*widgets):
+    row = QHBoxLayout()
+    row.setSpacing(10)
+    for w in widgets:
+        row.addWidget(w)
+    row.addStretch()
+    return row
+
+
+def table(columns, stretch):
+    w = QTableWidget(0, len(columns))
+    w.setHorizontalHeaderLabels(columns)
     w.setEditTriggers(QAbstractItemView.NoEditTriggers)
     w.setSelectionBehavior(QAbstractItemView.SelectRows)
-    w.setAlternatingRowColors(True)
+    w.setShowGrid(False)
+    w.setTextElideMode(Qt.ElideMiddle)
+    w.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
     w.verticalHeader().hide()
-    w.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-    w.horizontalHeader().setSectionResizeMode(stretch, QHeaderView.Stretch)
+    w.verticalHeader().setDefaultSectionSize(42)
+    head = w.horizontalHeader()
+    head.setHighlightSections(False)
+    head.setFixedHeight(34)
+    head.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+    head.setSectionResizeMode(QHeaderView.ResizeToContents)
+    head.setSectionResizeMode(stretch, QHeaderView.Stretch)
     return w
 
 
-def fill(w, rows, right=()):
+def fill(w, rows):
     if w.property("rows") == repr(rows):
         return
     w.setProperty("rows", repr(rows))
@@ -121,9 +233,128 @@ def fill(w, rows, right=()):
         for x, text in enumerate(row):
             item = QTableWidgetItem(str(text))
             item.setToolTip(str(text))
-            if x in right:
-                item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             w.setItem(y, x, item)
+
+
+def nav_icon(name):
+    """Simple line icons on a 24 by 24 grid, in normal and selected colours."""
+    icon = QIcon()
+    for state, shade in ((QIcon.Off, theme["soft"]), (QIcon.On, theme["main"])):
+        picture = QPixmap(48, 48)
+        picture.fill(Qt.transparent)
+        p = QPainter(picture)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(2, 2)
+        p.setPen(QPen(QColor(shade), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+
+        def lines(*points):
+            path = QPainterPath(QPointF(*points[0]))
+            for point in points[1:]:
+                path.lineTo(*point)
+            p.drawPath(path)
+        if name == "Overview":
+            p.drawEllipse(QRectF(3.5, 3.5, 17, 17))
+            p.drawEllipse(QRectF(8, 8, 8, 8))
+        elif name == "Send":
+            lines((6, 18), (18, 6))
+            lines((9, 6), (18, 6), (18, 15))
+        elif name == "Receive":
+            lines((18, 6), (6, 18))
+            lines((15, 18), (6, 18), (6, 9))
+        elif name == "Transactions":
+            for y in (6, 12, 18):
+                lines((4, y), (5, y))
+                lines((9, y), (20, y))
+        elif name == "Mining":
+            p.drawRoundedRect(QRectF(6.5, 6.5, 11, 11), 2, 2)
+            for at in (9.5, 14.5):
+                lines((at, 3), (at, 6))
+                lines((at, 18), (at, 21))
+                lines((3, at), (6, at))
+                lines((18, at), (21, at))
+        elif name == "Network":
+            lines((7.5, 8), (10.5, 15.5))
+            lines((16.5, 8), (13.5, 15.5))
+            lines((8.5, 6), (15.5, 6))
+            for x, y in ((6, 6), (18, 6), (12, 18)):
+                p.drawEllipse(QPointF(x, y), 2.5, 2.5)
+        else:
+            for y, knob in ((7, 15), (17, 9)):
+                lines((4, y), (20, y))
+                p.setBrush(QColor(theme["side"]))
+                p.drawEllipse(QPointF(knob, y), 2.7, 2.7)
+        p.end()
+        icon.addPixmap(picture, QIcon.Normal, state)
+    return icon
+
+
+class MaturityTrack(QWidget):
+    """One step for each confirmation. Gold steps are your mined coins, moving to the right."""
+
+    def __init__(self):
+        super().__init__()
+        self.checks = set()
+        self.setFixedHeight(34)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def show_checks(self, checks):
+        if set(checks) != self.checks:
+            self.checks = set(checks)
+            self.setToolTip(f"{len(checks)} of your mined blocks are still maturing")
+            self.setAccessibleName(self.toolTip())
+            self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        steps = sterling.MATURITY - 1
+        pitch = self.width() / steps
+        for i in range(steps):
+            mine = i + 1 in self.checks
+            p.setBrush(QColor(theme["gold"] if mine else theme["line"]))
+            height = self.height() if mine else 10
+            p.drawRoundedRect(QRectF(i * pitch, (self.height() - height) / 2, max(1.5, pitch - 2.5), height),
+                              1.5, 1.5)
+
+
+class RateChart(QWidget):
+    """Your mining speed over the last two minutes."""
+
+    def __init__(self):
+        super().__init__()
+        self.samples = []
+        self.setMinimumHeight(110)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setAccessibleName("Mining speed over the last two minutes")
+
+    def add(self, rate):
+        self.samples = (self.samples + [rate])[-120:]
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height() - 2
+        p.setPen(QPen(QColor(theme["line"]), 1))
+        p.drawLine(QPointF(0, h), QPointF(w, h))
+        top = max(self.samples, default=0) * 1.15
+        if not top or len(self.samples) < 2:
+            return
+        step = w / 119
+        start = w - step * (len(self.samples) - 1)
+        line = QPainterPath()
+        for i, rate in enumerate(self.samples):
+            point = QPointF(start + i * step, h - rate / top * (h - 4))
+            line.lineTo(point) if i else line.moveTo(point)
+        area = QPainterPath(line)
+        area.lineTo(w, h)
+        area.lineTo(start, h)
+        shade = QColor(theme["main"])
+        shade.setAlpha(45)
+        p.fillPath(area, shade)
+        p.setPen(QPen(QColor(theme["main"]), 2))
+        p.drawPath(line)
 
 
 class SetupDialog(QDialog):
@@ -133,99 +364,117 @@ class SetupDialog(QDialog):
         super().__init__(parent)
         self.wallet, self.tasks, self.check = wallet, tasks, []
         self.setWindowTitle(f"Set up your wallet - {TITLE}")
-        self.setMinimumWidth(560)
-        self.pages = QStackedWidget()
+        self.setMinimumSize(620, 560)
         layout = QVBoxLayout(self)
-        layout.addWidget(label("Test network. These coins have no value.", bold=True))
-        layout.addWidget(self.pages)
+        layout.setContentsMargins(32, 28, 32, 20)
+        layout.setSpacing(8)
+        picture = QLabel()
+        picture.setPixmap(make_icon(96).scaled(48, 48, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        picture.setFixedSize(48, 48)
+        self.title = label("Set up your wallet", "title")
+        top = QHBoxLayout()
+        top.setSpacing(14)
+        top.addWidget(picture)
+        top.addWidget(self.title, 1)
+        layout.addLayout(top)
+        notice = label(NOTICE)
+        notice.setObjectName("notice")
+        layout.addWidget(notice)
+        layout.addSpacing(6)
+        self.pages = QStackedWidget()
+        layout.addWidget(self.pages, 1)
         self.message = label()
         self.message.setMinimumHeight(40)
         layout.addWidget(self.message)
 
         # page 0: create or restore
         tabs = QTabWidget()
-        create, form = QWidget(), QFormLayout()
+        tabs.tabBar().setDrawBase(False)
+        page, box = self.blank()
         self.new1, self.new2 = password_box(), password_box()
-        form.addRow("Password (10 characters or more)", self.new1)
-        form.addRow("Type it again", self.new2)
-        self.create_button = QPushButton("Create wallet")
-        self.create_button.clicked.connect(self.create)
-        form.addRow(self.create_button)
-        create.setLayout(form)
-        tabs.addTab(create, "Create a new wallet")
-        restore, form = QWidget(), QFormLayout()
+        field(box, "Password (10 characters or more)", self.new1)
+        field(box, "Type it again", self.new2)
+        self.create_button = button("Create wallet", self.create, "main")
+        box.addLayout(in_row(self.create_button))
+        box.addStretch()
+        tabs.addTab(page, "Create a new wallet")
+        page, box = self.blank()
         self.phrase = QPlainTextEdit()
         self.phrase.setTabChangesFocus(True)
-        self.phrase.setMaximumHeight(70)
+        self.phrase.setFixedHeight(76)
         self.old1 = password_box()
-        form.addRow("12-word recovery phrase", self.phrase)
-        form.addRow("New password (10 characters or more)", self.old1)
-        self.restore_button = QPushButton("Restore wallet")
-        self.restore_button.clicked.connect(self.restore)
-        form.addRow(self.restore_button)
-        restore.setLayout(form)
-        tabs.addTab(restore, "Restore a wallet")
+        field(box, "12-word recovery phrase", self.phrase)
+        field(box, "New password (10 characters or more)", self.old1)
+        self.restore_button = button("Restore wallet", self.restore, "main")
+        box.addLayout(in_row(self.restore_button))
+        box.addStretch()
+        tabs.addTab(page, "Restore a wallet")
         self.pages.addWidget(tabs)
 
         # page 1: show the phrase
-        page, box = QWidget(), QVBoxLayout()
-        box.addWidget(label("Write down your recovery phrase", bold=True, size=1.2))
+        page, box = self.blank()
         box.addWidget(label("These 12 words are the only way to get your wallet back if you lose this "
                             "computer or forget your password. Write them on paper, in order. Anyone who "
                             "has them can take your coins, so never send them to anyone."))
-        self.words = [label(size=1.15, bold=True) for _ in range(12)]
+        box.addSpacing(8)
         grid = QGridLayout()
+        grid.setSpacing(8)
+        self.words = [label() for _ in range(12)]
         for i, w in enumerate(self.words):
+            w.setObjectName("word")
             grid.addWidget(w, i % 4, i // 4)
         box.addLayout(grid)
-        self.written = QPushButton("I've written them down")
-        self.written.clicked.connect(self.ask)
-        box.addWidget(self.written)
-        page.setLayout(box)
+        box.addSpacing(12)
+        self.written = button("I've written them down", self.ask, "main")
+        box.addLayout(in_row(self.written))
+        box.addStretch()
         self.pages.addWidget(page)
 
         # page 2: check it
-        page, box = QWidget(), QVBoxLayout()
-        box.addWidget(label("Type these words from your copy", bold=True, size=1.2))
-        form = QFormLayout()
-        self.answer_labels = [QLabel() for _ in range(3)]
+        page, box = self.blank()
+        self.answer_labels = [label() for _ in range(3)]
         self.answers = [QLineEdit() for _ in range(3)]
-        for pair in zip(self.answer_labels, self.answers):
-            form.addRow(*pair)
-        box.addLayout(form)
-        self.finish_button = QPushButton("Finish")
-        self.finish_button.clicked.connect(self.finish)
-        back = QPushButton("Show the words again")
-        back.clicked.connect(lambda: self.show_page(1))
-        row = QHBoxLayout()
-        row.addWidget(self.finish_button)
-        row.addWidget(back)
-        box.addLayout(row)
+        for title, w in zip(self.answer_labels, self.answers):
+            title.setBuddy(w)
+            box.addWidget(title)
+            box.addWidget(w)
+            box.addSpacing(8)
+        self.finish_button = button("Finish", self.finish, "main")
+        box.addLayout(in_row(self.finish_button, button("Show the words again", lambda: self.show_page(1))))
         box.addStretch()
-        page.setLayout(box)
         self.pages.addWidget(page)
+
+    @staticmethod
+    def blank():
+        page, box = QWidget(), QVBoxLayout()
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(6)
+        page.setLayout(box)
+        return page, box
 
     def show_page(self, number):
         self.message.clear()
+        self.title.setText(("Set up your wallet", "Write down your recovery phrase",
+                            "Type these words from your copy")[number])
         self.pages.setCurrentIndex(number)
 
-    def work(self, button, job, done):
-        button.setEnabled(False)
-        self.message.setText("Working...")
+    def work(self, pressed, job, done):
+        pressed.setEnabled(False)
+        say(self.message, "Working...")
 
         def finished(value):
-            button.setEnabled(True)
+            pressed.setEnabled(True)
             self.message.clear()
             done(value)
 
         def failed(text):
-            button.setEnabled(True)
-            self.message.setText(text)
+            pressed.setEnabled(True)
+            say(self.message, text, "bad")
         self.tasks.run(job, finished, failed)
 
     def create(self):
         if self.new1.text() != self.new2.text():
-            return self.message.setText("The passwords don't match.")
+            return say(self.message, "The passwords don't match.", "bad")
         password = self.new1.text()
         self.work(self.create_button, lambda: self.wallet.begin(password), self.created)
 
@@ -235,8 +484,9 @@ class SetupDialog(QDialog):
         for i, (w, word) in enumerate(zip(self.words, result["phrase"].split()), 1):
             w.setText(f"{i}.  {word}")
         self.check = result["check"]
-        for w, number in zip(self.answer_labels, self.check):
-            w.setText(f"Word {number}")
+        for title, w, number in zip(self.answer_labels, self.answers, self.check):
+            title.setText(f"Word {number}")
+            w.setAccessibleName(f"Word {number}")
         self.show_page(1)
 
     def ask(self):
@@ -253,6 +503,20 @@ class SetupDialog(QDialog):
                   lambda _: self.accept())
 
 
+def in_words(seconds):
+    if seconds < 1.5:
+        return "second"
+    if seconds < 90:
+        return f"{round(seconds)} seconds"
+    if seconds < 5400:
+        return f"{round(seconds / 60)} minutes"
+    return f"{seconds / 3600:.1f} hours"
+
+
+def speed(rate):
+    return f"{rate / 1e6:.2f} million" if rate >= 1e6 else f"{rate:,}"
+
+
 class MainWindow(QMainWindow):
     updated = Signal(object)
 
@@ -262,151 +526,246 @@ class MainWindow(QMainWindow):
         self.folder, self.tasks = folder, tasks
         self.view = sterling.View(chain, wallet, miner, network, rows=500)
         self.setWindowTitle(TITLE)
-        self.resize(900, 620)
+        self.setMinimumSize(880, 620)
+        self.resize(1040, 700)
 
-        centre, layout = QWidget(), QVBoxLayout()
-        banner = QLabel("Test network. These coins have no value, and the network may be reset at any time.")
-        banner.setWordWrap(True)
-        banner.setStyleSheet("background: #fff3d1; color: #4d3b00; padding: 8px 12px; border-radius: 4px;")
-        layout.addWidget(banner)
-        self.tabs = QTabWidget()
-        for name, build in (("Overview", self.build_overview), ("Send", self.build_send),
-                            ("Receive", self.build_receive), ("Transactions", self.build_activity),
-                            ("Mining", self.build_mining), ("Network", self.build_network)):
-            page = QWidget()
-            page.setLayout(build())
-            self.tabs.addTab(page, name)
-        layout.addWidget(self.tabs)
-        centre.setLayout(layout)
+        side, menu = QFrame(), QVBoxLayout()
+        side.setObjectName("side")
+        side.setFixedWidth(212)
+        menu.setContentsMargins(14, 20, 14, 18)
+        menu.setSpacing(4)
+        picture = QLabel()
+        picture.setPixmap(make_icon(96).scaled(32, 32, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        picture.setFixedSize(32, 32)
+        name = label(sterling.NAME)
+        name.setObjectName("brand")
+        brand = QHBoxLayout()
+        brand.setContentsMargins(8, 0, 0, 0)
+        brand.setSpacing(10)
+        brand.addWidget(picture)
+        brand.addWidget(name, 1)
+        menu.addLayout(brand)
+        menu.addSpacing(18)
+
+        self.pages, self.nav = QStackedWidget(), QButtonGroup(self)
+        for number, (name, build) in enumerate((
+                ("Overview", self.build_overview), ("Send", self.build_send),
+                ("Receive", self.build_receive), ("Transactions", self.build_activity),
+                ("Mining", self.build_mining), ("Network", self.build_network),
+                ("Settings", self.build_settings))):
+            page, box = QWidget(), QVBoxLayout()
+            page.setObjectName("page")
+            box.setContentsMargins(36, 20, 36, 24)
+            box.setSpacing(8)
+            notice = label(NOTICE)
+            notice.setObjectName("notice")
+            box.addWidget(notice)
+            box.addSpacing(8)
+            if name != "Overview":
+                box.addWidget(label(name, "title"))
+                box.addSpacing(8)
+            build(box)
+            page.setLayout(box)
+            self.pages.addWidget(page)
+            item = button(name, lambda: None, "nav")
+            item.setCheckable(True)
+            item.setFocusPolicy(Qt.TabFocus)
+            item.setIconSize(QSize(20, 20))
+            self.nav.addButton(item, number)
+            menu.addWidget(item)
+        self.nav.button(0).setChecked(True)
+        self.nav.idClicked.connect(self.pages.setCurrentIndex)
+        menu.addStretch()
+        self.side_mining, self.side_peers, self.side_block = (label(look="soft") for _ in range(3))
+        for w in (self.side_mining, self.side_peers, self.side_block):
+            w.setContentsMargins(8, 0, 0, 0)
+            menu.addWidget(w)
+        side.setLayout(menu)
+
+        centre, across = QWidget(), QHBoxLayout()
+        across.setContentsMargins(0, 0, 0, 0)
+        across.setSpacing(0)
+        across.addWidget(side)
+        across.addWidget(self.pages, 1)
+        centre.setLayout(across)
         self.setCentralWidget(centre)
-        self.sync_text, self.peer_text = QLabel(), QLabel()
-        self.statusBar().addWidget(self.sync_text, 1)
-        self.statusBar().addPermanentWidget(self.peer_text)
-        self.build_menu()
+        centre.setFocusPolicy(Qt.ClickFocus)
+        centre.setFocus()               # no outline until someone uses the keyboard
+        self.draw_icons()
 
         self.updated.connect(self.show_status, Qt.QueuedConnection)
         self.stopping = threading.Event()
         threading.Thread(target=self.watch, daemon=True).start()
 
+    def draw_icons(self):
+        for item in self.nav.buttons():
+            item.setIcon(nav_icon(item.text()))
+
     # -- screens
-    def build_menu(self):
-        menu = self.menuBar().addMenu("&File")
-        for text, action in (("&Save a copy of the wallet file...", self.save_copy),
-                             ("Show &recovery phrase...", self.show_phrase),
-                             ("&Quit", self.close)):
-            item = QAction(text, self)
-            item.triggered.connect(action)
-            menu.addAction(item)
-        item = QAction("&About", self)
-        item.triggered.connect(self.about)
-        self.menuBar().addMenu("&Help").addAction(item)
+    def build_overview(self, box):
+        box.addWidget(label("Ready to spend"))
+        self.balance = label("0.00", "huge", select=True)
+        self.balance.setWordWrap(False)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(self.balance, 0, Qt.AlignBottom)
+        row.addWidget(label(sterling.TICKER, "unit"), 0, Qt.AlignBottom)
+        row.addStretch()
+        box.addLayout(row)
+        box.addSpacing(10)
+        self.maturing = label(look="head")
+        box.addWidget(self.maturing)
+        self.track = MaturityTrack()
+        box.addWidget(self.track)
+        ends = QHBoxLayout()
+        ends.addWidget(label("Just mined", "soft"))
+        end = label("Ready", "soft")
+        end.setAlignment(Qt.AlignRight)
+        ends.addWidget(end)
+        box.addLayout(ends)
+        self.next_ready = label()
+        box.addWidget(self.next_ready)
+        box.addSpacing(16)
+        box.addWidget(label("Latest transactions", "head"))
+        self.recent = table(["Type", "Amount", "State", "Date"], 2)
+        self.recent.horizontalHeader().hide()
+        self.no_recent = label("Nothing yet. Start mining or share your address to get your first coins.")
+        box.addWidget(self.no_recent)
+        box.addWidget(self.recent, 1)
+        self.filler = QWidget()
+        box.addWidget(self.filler, 1)
 
-    def build_overview(self):
-        box = QVBoxLayout()
-        group, grid = QGroupBox("Balance"), QGridLayout()
-        self.balance = label("...", bold=True, size=2.2, select=True)
-        self.maturing = label("...", size=1.15)
-        grid.addWidget(QLabel("Ready to spend"), 0, 0)
-        grid.addWidget(self.balance, 1, 0)
-        grid.addWidget(QLabel("Still maturing"), 0, 1)
-        grid.addWidget(self.maturing, 1, 1)
-        grid.addWidget(label(f"Mined coins can be spent after {sterling.MATURITY} blocks."), 2, 0, 1, 2)
-        group.setLayout(grid)
-        box.addWidget(group)
-        box.addWidget(label("Latest transactions", bold=True))
-        self.recent = table("activity", 2)
-        box.addWidget(self.recent)
-        return box
-
-    def build_send(self):
-        box, form = QVBoxLayout(), QFormLayout()
+    def build_send(self, box):
+        form, inner = QWidget(), QVBoxLayout()
+        form.setMaximumWidth(600)
+        inner.setContentsMargins(0, 0, 0, 0)
+        inner.setSpacing(6)
         self.to, self.amount, self.fee, self.password = QLineEdit(), QLineEdit(), QLineEdit("0.01"), password_box()
         self.to.setPlaceholderText("ST...")
-        form.addRow("Pay to", self.to)
-        form.addRow(f"Amount ({sterling.TICKER})", self.amount)
-        form.addRow(f"Miner fee ({sterling.TICKER})", self.fee)
-        form.addRow("Wallet password", self.password)
-        box.addLayout(form)
-        self.send_button = QPushButton("Send")
-        self.send_button.clicked.connect(self.send)
-        row = QHBoxLayout()
-        row.addWidget(self.send_button)
-        row.addStretch()
-        box.addLayout(row)
+        field(inner, "Pay to", self.to)
+        pair = QHBoxLayout()
+        pair.setSpacing(14)
+        for text, w in ((f"Amount ({sterling.TICKER})", self.amount), (f"Miner fee ({sterling.TICKER})", self.fee)):
+            column = QVBoxLayout()
+            column.setSpacing(6)
+            field(column, text, w)
+            pair.addLayout(column)
+        inner.addLayout(pair)
+        self.available = label(look="soft")
+        inner.addWidget(self.available)
+        inner.addSpacing(10)
+        field(inner, "Wallet password", self.password)
+        self.password.returnPressed.connect(self.send)
+        self.send_button = button("Send", self.send, "main")
+        inner.addLayout(in_row(self.send_button))
         self.send_message = label(select=True)
-        box.addWidget(self.send_message)
+        inner.addSpacing(6)
+        inner.addWidget(self.send_message)
+        form.setLayout(inner)
+        box.addWidget(form)
         box.addStretch()
-        return box
 
-    def build_receive(self):
-        box = QVBoxLayout()
-        box.addWidget(label("Your address", bold=True, size=1.2))
+    def build_receive(self, box):
         box.addWidget(label("Share this address to receive coins. It's safe to give to anyone."))
+        box.addSpacing(6)
         self.address = QLineEdit()
         self.address.setReadOnly(True)
+        self.address.setMaximumWidth(600)
+        self.address.setAccessibleName("Your address")
         self.address.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
         box.addWidget(self.address)
-        copy = QPushButton("Copy address")
-        copy.clicked.connect(self.copy_address)
+        box.addSpacing(6)
+        self.copy_button = button("Copy address", self.copy_address, "main")
+        box.addLayout(in_row(self.copy_button))
+        box.addStretch()
+
+    def build_activity(self, box):
+        self.all_activity = table(["Type", "Amount", "State", "Address", "Date"], 3)
+        box.addWidget(self.all_activity, 1)
+
+    def build_mining(self, box):
+        self.rate = label("0", "huge")
+        self.rate.setWordWrap(False)
         row = QHBoxLayout()
-        row.addWidget(copy)
+        row.setSpacing(10)
+        row.addWidget(self.rate, 0, Qt.AlignBottom)
+        row.addWidget(label("hashes a second", "unit"), 0, Qt.AlignBottom)
         row.addStretch()
         box.addLayout(row)
-        box.addStretch()
-        return box
+        self.chart = RateChart()
+        box.addWidget(self.chart, 1)
+        box.addWidget(label("Last two minutes", "soft"))
+        box.addSpacing(12)
 
-    def build_activity(self):
-        box = QVBoxLayout()
-        self.all_activity = table("activity", 2)
-        box.addWidget(self.all_activity)
-        return box
-
-    def build_mining(self):
-        box = QVBoxLayout()
-        self.rate = label("0", bold=True, size=2.2)
-        box.addWidget(self.rate)
-        form = QFormLayout()
-        self.difficulty, self.reward, self.found = QLabel(), QLabel(), QLabel()
-        form.addRow("Average hashes per block:", self.difficulty)
-        form.addRow("Reward for next block:", self.reward)
-        form.addRow("Blocks you found this session:", self.found)
         most = mining.available_cores()
-        self.cores = QSpinBox()
-        self.cores.setRange(1, most)
+        self.cores = QSlider(Qt.Horizontal)
+        self.cores.setRange(1, max(most, 2))
+        self.cores.setEnabled(most > 1)
         self.cores.setValue(self.miner.cores)
-        self.cores.setSuffix(f" of {most}")
-        self.cores.setFixedWidth(130)
+        self.cores.setPageStep(1)
+        self.cores.setMaximumWidth(360)
+        self.cores.setAccessibleName("Processor cores to use")
+        self.cores_text = label()
         self.cores.valueChanged.connect(self.change_cores)
-        form.addRow("Processor cores to use:", self.cores)
-        box.addLayout(form)
-        self.mine_button = QPushButton("Start mining")
-        self.mine_button.clicked.connect(self.toggle_mining)
+        self.mine_button = button("Start mining", self.toggle_mining, "main")
+        self.mine_button.setMinimumWidth(140)
+        box.addWidget(self.cores_text)
         row = QHBoxLayout()
+        row.setSpacing(24)
+        row.addWidget(self.cores, 1)
         row.addWidget(self.mine_button)
         row.addStretch()
         box.addLayout(row)
         self.mine_message = label()
         box.addWidget(self.mine_message)
-        box.addWidget(label(
-            "More cores mean more hashes, but also more heat, noise and electricity. "
-            "Leave one or two free if you're using the computer. The difficulty adjusts to the "
-            "whole network, so blocks still settle at about one every 30 seconds."))
-        box.addStretch()
-        return box
+        box.addSpacing(10)
 
-    def build_network(self):
-        box = QVBoxLayout()
+        figures = QGridLayout()
+        figures.setVerticalSpacing(2)
+        self.found, self.reward, self.difficulty = (label(look="figure") for _ in range(3))
+        for x, (text, w) in enumerate((("Blocks found this session", self.found),
+                                       ("Reward for the next block", self.reward),
+                                       ("Average hashes per block", self.difficulty))):
+            figures.addWidget(w, 0, x)
+            figures.addWidget(label(text, "soft"), 1, x)
+        box.addLayout(figures)
+        box.addSpacing(10)
+        box.addWidget(label("More cores use more electricity and make more heat and noise. The difficulty follows the "
+                            "whole network, so blocks settle at about one every 30 seconds.", "soft"))
+        self.show_cores(self.miner.cores)
+
+    def build_network(self, box):
         self.supply = label()
         box.addWidget(self.supply)
-        box.addWidget(label("Connected nodes", bold=True))
-        self.peers = QPlainTextEdit()
-        self.peers.setReadOnly(True)
-        self.peers.setMaximumHeight(110)
+        box.addSpacing(10)
+        box.addWidget(label("Connected nodes", "head"))
+        self.peers = label(select=True)
         box.addWidget(self.peers)
-        box.addWidget(label("Latest blocks", bold=True))
-        self.blocks = table("blocks", 1)
-        box.addWidget(self.blocks)
-        return box
+        box.addSpacing(14)
+        box.addWidget(label("Latest blocks", "head"))
+        self.blocks = table(["Block", "Hash", "Transactions", "Found"], 1)
+        box.addWidget(self.blocks, 1)
+
+    def build_settings(self, box):
+        def section(title, text, *buttons):
+            box.addWidget(label(title, "head"))
+            box.addWidget(label(text))
+            box.addSpacing(4)
+            box.addLayout(in_row(*buttons))
+            box.addSpacing(18)
+        self.theme_button = button("", self.change_theme)
+        section("Appearance", "Choose how the wallet looks.", self.theme_button)
+        section("Back up your wallet", "Your 12-word recovery phrase is the most important thing to keep safe. "
+                "A copy of the wallet file also works, but only with its password.",
+                button("Show recovery phrase", self.show_phrase), button("Save wallet file", self.save_copy))
+        box.addWidget(label("About", "head"))
+        box.addWidget(label(f"{TITLE} {sterling.VERSION}. Test software with no independent security audit.\n"
+                            f"Network: {sterling.NETWORK}\nYour files: {os.path.abspath(self.folder)}\n"
+                            "Uses Qt and PySide6 under the LGPL v3.", select=True))
+        self.settings_message = label()
+        box.addWidget(self.settings_message)
+        box.addStretch()
+        self.name_theme_button()
 
     # -- keeping the screen up to date
     def watch(self):
@@ -418,77 +777,128 @@ class MainWindow(QMainWindow):
             self.stopping.wait(1)
 
     def show_status(self, s):
-        self.status = s
         ticker = s["ticker"]
-        self.balance.setText(f"{s['balance']} {ticker}")
-        self.maturing.setText(f"{s['maturing']} {ticker}")
+        self.balance.setText(s["balance"])
+        self.available.setText(f"You have {s['balance']} {ticker} ready to spend.")
+        track = s["track"]
+        self.maturing.setText(f"{s['maturing']} {ticker} still maturing" if track else "Nothing maturing")
+        self.track.show_checks(track)
+        if track:
+            left = sterling.MATURITY - max(track)
+            self.next_ready.setText(f"Next {s['next_amount']} {ticker} ready in {left} {'block' if left == 1 else 'blocks'}, "
+                                    f"about {in_words(left * sterling.BLOCK_SECONDS)} of mining.")
+        else:
+            self.next_ready.setText(f"Mined coins can be spent after {sterling.MATURITY} blocks.")
         if self.address.text() != s["address"]:
             self.address.setText(s["address"])
-        rows = [[time.strftime("%d %b %Y %H:%M", time.localtime(when)) if when else "", kind, other, state, amount]
+            self.address.setCursorPosition(0)
+        rows = [[kind, amount, state, other, time.strftime("%d %b %Y %H:%M", time.localtime(when)) if when else ""]
                 for kind, state, amount, when, other in s["activity"]]
-        fill(self.recent, rows[:8], right=(4,))
-        fill(self.all_activity, rows, right=(4,))
-        self.rate.setText(f"{s['rate']:,} hashes a second")
+        fill(self.recent, [[r[0], r[1], r[2], r[4]] for r in rows[:6]])
+        fill(self.all_activity, rows)
+        for w, shown in ((self.no_recent, not rows), (self.filler, not rows), (self.recent, bool(rows))):
+            w.setVisible(shown)
+
+        rate = s["rate"]
+        self.rate.setText(speed(rate))
+        self.chart.add(rate)
         self.difficulty.setText(f"{s['difficulty']:,}")
         self.reward.setText(f"{s['reward']} {ticker}")
         self.found.setText(f"{s['found']:,}")
-        self.mine_button.setText("Stop mining" if s["mining"] else "Start mining")
-        self.mine_message.setText(s["blocked"] or "" if s["mining"] else "")
+        self.name_mine_button()
+        if s["mining"] and s["blocked"]:
+            text = s["blocked"]
+            if "connect" in text:
+                text += " To mine on your own, close the wallet and start it with --solo."
+            say(self.mine_message, text, "bad")
+        elif s["mining"] and rate:
+            say(self.mine_message, f"At this speed, you'd find a block about every {in_words(s['difficulty'] / rate)} on average.")
+        else:
+            say(self.mine_message, "Starting..." if s["mining"] else "")
+
         live = sum(state == "connected" for _, state in s["peers"])
         busy = [state for _, state in s["peers"] if state.startswith("downloading")]
-        self.sync_text.setText(busy[0].capitalize() if busy else f"Block {s['height']:,}")
-        self.peer_text.setText("1 connection" if live == 1 else f"{live} connections")
+        self.side_mining.setText(f"Mining at {speed(rate)}/s" if rate else "Not mining")
+        self.side_peers.setText("1 connection" if live == 1 else f"{live} connections")
+        self.side_block.setText(busy[0].capitalize() if busy else f"Block {s['height']:,}")
         self.supply.setText(f"Block {s['height']:,}. {s['supply']} {ticker} in existence. "
                             f"Payments waiting: {s['waiting']}.")
-        peers = "\n".join(f"{p}: {state}" for p, state in s["peers"]) or "No nodes to connect to yet."
-        if self.peers.toPlainText() != peers:
-            self.peers.setPlainText(peers)
+        self.peers.setText("\n".join(f"{p}: {state}" for p, state in s["peers"]) or "No nodes to connect to yet.")
         fill(self.blocks, [[f"{b['height']:,}", b["hash"], b["txs"],
                             time.strftime("%d %b %H:%M:%S", time.localtime(b["time"]))] for b in s["blocks"]])
 
     # -- actions
     def send(self):
+        if not self.send_button.isEnabled():
+            return
         to, amount, fee, password = (w.text() for w in (self.to, self.amount, self.fee, self.password))
         try:                            # check before asking, so typing mistakes show up first
             if not sterling.is_address(to.strip()):
                 raise sterling.Invalid("That address isn't valid. Check for a typo.")
             units, fee_units = sterling.parse_amount(amount), sterling.parse_amount(fee)
         except sterling.Invalid as e:
-            return self.send_message.setText(str(e))
+            return say(self.send_message, str(e), "bad")
         question = (f"Send {sterling.format_amount(units)} {sterling.TICKER} plus a "
                     f"{sterling.format_amount(fee_units)} fee to\n{to.strip()}?\n\nPayments can't be cancelled.")
         if QMessageBox.question(self, "Confirm payment", question) != QMessageBox.Yes:
             return
         self.password.clear()
         self.send_button.setEnabled(False)
-        self.send_message.setText("Working...")
+        say(self.send_message, "Working...")
 
         def done(_):
             self.send_button.setEnabled(True)
             self.amount.clear()
             self.to.clear()
-            self.send_message.setText("Sent. It will be confirmed in the next block.")
+            say(self.send_message, "Sent. It will be confirmed in the next block.", "good")
 
         def failed(text):
             self.send_button.setEnabled(True)
-            self.send_message.setText(text)
+            say(self.send_message, text, "bad")
         self.tasks.run(lambda: sterling.send_payment(self.chain, self.wallet, to, amount, fee, password),
                        done, failed)
 
     def copy_address(self):
         QApplication.clipboard().setText(self.address.text())
-        self.statusBar().showMessage("Address copied", 2000)
+        self.copy_button.setText("Copied")
+        QTimer.singleShot(1800, lambda: self.copy_button.setText("Copy address"))
 
     def toggle_mining(self):
         if self.miner.wanted.is_set():
             self.miner.wanted.clear()
         else:
             self.miner.wanted.set()
-        self.mine_button.setText("Stop mining" if self.miner.wanted.is_set() else "Start mining")
+        self.name_mine_button()
+
+    def name_mine_button(self):
+        on = self.miner.wanted.is_set()
+        if self.mine_button.text() != ("Stop mining" if on else "Start mining"):
+            self.mine_button.setText("Stop mining" if on else "Start mining")
+            self.mine_button.setProperty("look", "" if on else "main")
+            self.mine_button.style().unpolish(self.mine_button)
+            self.mine_button.style().polish(self.mine_button)
+
+    def remember(self, **changes):
+        save_settings(self.folder, {**load_settings(self.folder), **changes})
+
+    def show_cores(self, count):
+        self.cores_text.setText(f"Processor cores to use: {count} of {mining.available_cores()}")
 
     def change_cores(self, count):
         self.miner.set_cores(count)
-        save_settings(self.folder, {**load_settings(self.folder), "cores": count})
+        self.show_cores(count)
+        self.remember(cores=count)
+
+    def name_theme_button(self):
+        dark = theme["back"] == THEMES["dark"]["back"]
+        self.theme_button.setText("Switch to light" if dark else "Switch to dark")
+
+    def change_theme(self):
+        name = "light" if theme["back"] == THEMES["dark"]["back"] else "dark"
+        use_theme(name)
+        self.draw_icons()
+        self.name_theme_button()
+        self.remember(theme=name)
 
     def save_copy(self):
         path, _ = QFileDialog.getSaveFileName(self, "Save a copy of the wallet file", "wallet-backup.json",
@@ -496,9 +906,9 @@ class MainWindow(QMainWindow):
         if path:
             try:
                 shutil.copyfile(self.wallet.path, path)
-                self.statusBar().showMessage("Wallet file saved. You'll still need its password.", 5000)
+                say(self.settings_message, "Wallet file saved. You'll still need its password.", "good")
             except (OSError, shutil.SameFileError) as e:
-                QMessageBox.warning(self, TITLE, f"Couldn't save the file: {e}")
+                say(self.settings_message, f"Couldn't save the file: {e}", "bad")
 
     def show_phrase(self):
         password, ok = QInputDialog.getText(self, "Show recovery phrase",
@@ -507,14 +917,7 @@ class MainWindow(QMainWindow):
         if ok:
             self.tasks.run(lambda: self.wallet.reveal(password),
                            lambda phrase: QMessageBox.information(self, "Recovery phrase", phrase),
-                           lambda text: QMessageBox.warning(self, "Recovery phrase", text))
-
-    def about(self):
-        QMessageBox.about(self, f"About {TITLE}",
-                          f"<b>{TITLE}</b> {sterling.VERSION}<br>Network: {sterling.NETWORK}<br><br>"
-                          "Test software with no independent security audit. The coins have no value.<br><br>"
-                          f"Your wallet and blocks are in:<br>{self.folder}<br><br>"
-                          "Uses Qt and PySide6 under the LGPL v3.")
+                           lambda text: say(self.settings_message, text, "bad"))
 
     def closeEvent(self, event):
         self.hide()
@@ -540,6 +943,7 @@ def main():
     app.setApplicationName(TITLE)
     app.setStyle("Fusion")
     app.setWindowIcon(QIcon(make_icon()))
+    use_theme("light" if load_settings(args.data).get("theme") == "light" else "dark")
     tasks = Tasks()
     try:
         folder_lock = sterling.lock_folder(args.data)

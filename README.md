@@ -74,12 +74,12 @@ In the app, **Help > About** shows the exact folder.
 | Mining | Double SHA-256 proof of work |
 | Block time | About 30 seconds |
 | Difficulty | Adjusts every block, and falls while a block is overdue |
-| Reward | 50 tSTER, halving every 1,000,000 blocks |
-| Maximum supply | Just under 100 million tSTER |
+| Reward | 50 STER, halving every 1,000,000 blocks |
+| Maximum supply | Just under 100 million STER |
 | Premine | None |
 | Mined coins can be spent after | 100 confirmations, about 50 minutes |
 | Deepest rewrite a node accepts | 200 blocks, about 100 minutes |
-| Smallest fee | 0.001 tSTER (each node can choose) |
+| Smallest fee | 0.001 STER (each node can choose) |
 | Payments | Ed25519 signatures |
 
 `network.json` holds the launch time and the hash of a Bitcoin block from launch day. It shows that nobody could have mined this chain before that Bitcoin block existed.
