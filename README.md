@@ -80,6 +80,7 @@ In the app, **Help > About** shows the exact folder.
 | Maximum supply | Just under 100 million STER |
 | Premine | None |
 | Mined coins can be spent after | 100 confirmations, about 50 minutes |
+| Payments show as confirmed after | 6 confirmations, about 3 minutes |
 | Deepest rewrite a node accepts | 200 blocks, about 100 minutes |
 | Signed checkpoints | 20 blocks back, when the project has switched them on |
 | Smallest fee | 0.001 STER (each node can choose) |
@@ -105,7 +106,7 @@ A small coin is easy to overpower, so the project can sign blocks as final. Node
 
 - **What the key can do:** settle which chain is right. Whoever holds it has the final say in a dispute, so this is a central control.
 - **What it can't do:** create, move or freeze coins, approve a block that breaks the rules, or overrule an earlier checkpoint.
-- **What it doesn't cover:** the newest blocks. Checkpoints are made 20 blocks back, every few minutes, so wait for about 30 confirmations before relying on a payment. The **Network** screen shows which blocks are final.
+- **What it doesn't cover:** the newest blocks. Checkpoints are made 20 blocks back, every few minutes, so for a large payment, wait until its block is final. That usually takes about 30 confirmations. The **Network** screen shows which blocks are final.
 - **How to turn it off:** set `checkpoint_key` to `""` in `network.json`. The plan is to remove checkpoints once the network is big enough to protect itself.
 
 ## Known limits

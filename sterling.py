@@ -42,7 +42,7 @@ except ImportError:
 import mining
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "0.7.1"
+VERSION = "0.7.2"
 
 # ---------------------------------------------------------------- network rules
 # network.json names the network and its launch. Changing it, or any rule below,
@@ -67,6 +67,7 @@ MATURITY = 100                          # confirmations before mined coins can b
 MAX_BLOCK_TXS = 1000
 MAX_BLOCK_BYTES = 500_000
 MAX_FUTURE_SECONDS = 120                # a wider limit would reward miners who lie about the time
+PAYMENT_CHECKS = 6                      # confirmations before a payment is shown as confirmed
 SETTLED_DEPTH = 20                      # how far behind the newest block checkpoints are made
 MAX_REORG = 200                         # never undo more than this many blocks
 
@@ -1469,19 +1470,21 @@ class View:
             for height in range(chain.height, max(0, chain.height - 20_000), -1):
                 block = chain.blocks[chain.main[height]]
                 checks = chain.height - height + 1
-                where = f"Block {height:,}, " + (
-                    "confirmed" if checks >= MATURITY else f"{checks} of {MATURITY} checks")
+
+                def state(needed):
+                    return f"Block {height:,}, " + (
+                        "confirmed" if checks >= needed else f"{checks} of {needed} checks")
                 for tx in reversed(block["txs"]):
                     if "coinbase" in tx:
                         if tx["to"] == wallet.address:
-                            rows.append(["Mined", where, "+" + format_amount(tx["amount"]),
+                            rows.append(["Mined", state(MATURITY), "+" + format_amount(tx["amount"]),
                                          block["time"], ""])
                         continue
                     if tx["to"] == wallet.address:
-                        rows.append(["Received", where, "+" + format_amount(tx["amount"]),
+                        rows.append(["Received", state(PAYMENT_CHECKS), "+" + format_amount(tx["amount"]),
                                      block["time"], address_from_public_key(tx["from"])])
                     if tx["from"] == wallet.public:
-                        rows.append(["Sent", where, "-" + format_amount(tx["amount"] + tx["fee"]),
+                        rows.append(["Sent", state(PAYMENT_CHECKS), "-" + format_amount(tx["amount"] + tx["fee"]),
                                      block["time"], tx["to"]])
                 if len(rows) >= self.limit:
                     break

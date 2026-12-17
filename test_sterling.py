@@ -165,6 +165,30 @@ class ChainTests(Base):
         self.mine(who=self.bob)
         self.assertEqual((view.status()["track"], view.status()["balance"]), ([3], "50.00"))
 
+    def test_payments_confirm_after_6_and_mined_coins_after_100(self):
+        s.MATURITY = self.saved["MATURITY"]
+        self.assertEqual((s.MATURITY, s.PAYMENT_CHECKS), (100, 6))
+        for _ in range(100):
+            self.mine()
+        self.pay(self.alice, self.bob, s.UNIT)
+        self.mine()
+
+        def states(who):
+            wallet = mock_wallet(who)
+            view = s.View(self.chain, wallet, None, None, rows=1000)
+            return {(row[0], row[1]) for row in view.activity()}
+        self.assertEqual(states(self.bob), {("Received", "Block 101, 1 of 6 checks")})
+        self.assertIn(("Mined", "Block 101, 1 of 100 checks"), states(self.alice))
+        for _ in range(4):
+            self.mine()
+        self.assertIn(("Sent", "Block 101, 5 of 6 checks"), states(self.alice))
+        self.mine()
+        self.assertIn(("Sent", "Block 101, confirmed"), states(self.alice))
+        self.assertEqual(states(self.bob), {("Received", "Block 101, confirmed")})
+        self.assertIn(("Mined", "Block 101, 6 of 100 checks"), states(self.alice))
+        self.assertIn(("Mined", "Block 7, confirmed"), states(self.alice))
+        self.assertIn(("Mined", "Block 8, 99 of 100 checks"), states(self.alice))
+
     def test_nobody_can_mine_before_launch(self):
         block = self.chain.make_template(self.alice.address)
         self.date(block, self.chain, s.LAUNCH_TIME)
