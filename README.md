@@ -106,7 +106,7 @@ SHA-256 machines, such as a Bitaxe or an Antminer, can mine if the network allow
 
 1. In the wallet, open **Machines** and select **Let machines connect**. Allow it on private networks if Windows asks.
 2. In the machine's pool settings, enter the address shown, such as `stratum+tcp://192.168.1.20:3333`.
-3. For the user name, enter anything, or a Sterling address to pay. For the password, enter `x`.
+3. For the user name, enter any name, such as `garage`, and the coins go to this wallet. If you enter a Sterling address instead, they go to **that** wallet. Use `ADDRESS.garage` to do both. For the password, enter `x`.
 
 On a server, run `sterlingd --stratum`, and use a Sterling address as the user name.
 

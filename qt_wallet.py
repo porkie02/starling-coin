@@ -744,15 +744,19 @@ class MainWindow(QMainWindow):
         box.addLayout(in_row(self.machines_button))
         self.machines_message = label()
         box.addWidget(self.machines_message)
+        self.machines_warning = label()
+        box.addWidget(self.machines_warning)
         box.addSpacing(6)
         self.machines_how = label("", select=True)
         box.addWidget(self.machines_how)
         box.addSpacing(10)
-        self.machines = table(["Machine", "Speed", "Shares", "Refused", "Last share"], 0)
+        self.machines = table(["Machine", "Paid to", "Speed", "Shares", "Late", "Refused", "Last share"], 1)
+        self.machines.setColumnWidth(0, 130)
         box.addWidget(self.machines, 1)
         box.addWidget(label("One machine is far faster than any computer. The difficulty will rise to match it, so "
                             "ordinary computers will rarely find a block afterwards. To experiment, use a separate "
-                            "data folder.", "soft"))
+                            "data folder. Late shares arrived just after a new block. They're normal, especially "
+                            "while blocks are coming quickly.", "soft"))
         self.machines_error = ""
 
     def toggle_machines(self):
@@ -773,6 +777,7 @@ class MainWindow(QMainWindow):
         if not s["on"]:
             say(self.machines_message, self.machines_error, "bad")
             self.machines_how.setText("")
+            self.machines_warning.setText("")
             return fill(self.machines, [])
         blocked, count = self.miner.blocked(), len(s["machines"])
         if blocked:
@@ -781,9 +786,13 @@ class MainWindow(QMainWindow):
             say(self.machines_message, f"{count} connected, {s['found']:,} blocks found this session."
                 if count else "Ready. Waiting for a machine to connect.", "good")
         self.machines_how.setText(f"Address:  stratum+tcp://{stratum.local_address()}:{s['port']}\n"
-                                  "User name:  anything, or a Sterling address to pay\nPassword:  x")
-        fill(self.machines, [[m["name"] or "Unnamed", sterling.format_speed(m["rate"]) if m["rate"] else "Measuring",
-                              f"{m['shares']:,}", f"{m['rejected']:,}",
+                                  "User name:  any name, such as garage. Coins go to this wallet.\nPassword:  x\n"
+                                  "To pay a different wallet, use its Sterling address as the user name.")
+        away = [m["name"] for m in s["machines"] if m["address"] != self.wallet.address]
+        say(self.machines_warning, f"{', '.join(away)} is mining for a different wallet, so its coins won't appear here. "
+            "To change that, set its user name to a simple name such as garage." if away else "", "bad")
+        fill(self.machines, [[m["name"], "This wallet" if m["address"] == self.wallet.address else m["address"], sterling.format_speed(m["rate"]) if m["rate"] else "Measuring",
+                              f"{m['shares']:,}", f"{m['late']:,}", f"{m['rejected']:,}",
                               time.strftime("%H:%M:%S", time.localtime(m["last"])) if m["last"] else "None yet"]
                              for m in s["machines"]])
 

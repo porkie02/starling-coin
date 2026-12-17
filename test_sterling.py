@@ -702,6 +702,10 @@ class MachineTests(Base):
             self.assertEqual(self.chain.blocks[self.chain.tip]["txs"][0]["to"], paid.address)
             self.assertEqual(ask("mining.submit", share)[1][0], 21)         # now out of date
         self.assertEqual(hub.status()["found"], 2)
+        shown = {(m["name"], m["address"], m["shares"], m["late"], m["rejected"]) for m in hub.status()["machines"]}
+        self.assertEqual(shown, {("rig", self.bob.address, 1, 1, 0), ("rig", self.alice.address, 1, 1, 0)})
+        self.connect(hub, self.alice.address)
+        self.assertIn(("test", self.alice.address), {(m["name"], m["address"]) for m in hub.status()["machines"]})
 
     def test_bad_shares_are_refused(self):
         hub = self.hub(self.bob.address)

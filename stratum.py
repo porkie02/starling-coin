@@ -86,7 +86,7 @@ class Machine(socketserver.StreamRequestHandler):
         self.name, self.address, self.agent = "", None, ""
         self.difficulty, self.fixed, self.mask = START_DIFFICULTY, False, 0
         self.jobs, self.tip, self.told = {}, None, None
-        self.shares = self.rejected = self.junk = 0
+        self.shares = self.late = self.rejected = self.junk = 0
         self.history, self.tuned, self.last_share = [], time.time(), 0
         self.joined = time.time()
 
@@ -163,7 +163,9 @@ class Machine(socketserver.StreamRequestHandler):
             if part.strip().startswith("d="):
                 self.set_difficulty(float(part.strip()[2:]))
                 self.fixed = True
-        self.name, self.address = user[:64], address
+        # Show the part after an address as the machine's name, as in ADDRESS.garage
+        self.name = (user.partition(".")[2] if address == payee else user)[:40] or self.agent or "Unnamed"
+        self.address = address
         return True
 
     def on_suggest_difficulty(self, params):
@@ -198,9 +200,11 @@ class Machine(socketserver.StreamRequestHandler):
             if value > max(EASIEST_SHARE / job.difficulty, job.target):
                 raise Refused(23, "Share is too easy")
         except Refused as e:
-            self.rejected += 1
             if e.code == 21:                        # normal just after a block, so not junk
+                self.late += 1
                 self.junk -= 1
+            else:
+                self.rejected += 1
             raise
         job.seen.add(proof)
         self.junk = 0
@@ -333,7 +337,7 @@ class Stratum:
         with self.lock:
             machines = [m for m in self.machines if m.address]
         return {"on": bool(self.listener), "port": self.port, "found": self.found,
-                "machines": [{"name": m.name, "agent": m.agent, "rate": int(m.rate()),
+                "machines": [{"name": m.name, "address": m.address, "late": m.late, "agent": m.agent, "rate": int(m.rate()),
                               "shares": m.shares, "rejected": m.rejected, "difficulty": m.difficulty,
                               "last": m.last_share} for m in machines]}
 
