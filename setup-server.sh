@@ -38,7 +38,7 @@ done
 
 cat > /etc/systemd/system/starlingcoin.service <<UNIT
 [Unit]
-Description=Starling Coin test network node
+Description=Starling Coin node
 After=network-online.target
 Wants=network-online.target
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Starling Coin public test network: node, wallet and SHA-256 miner.
+Starling Coin: node, wallet and SHA-256 miner.
 
-TEST SOFTWARE. Test coins have no value, the network may be reset at any time, and
-this code has not had an independent security audit.
+EXPERIMENTAL SOFTWARE. This code has not had an independent security audit, so don't rely
+on these coins having any value.
 
 Run:  python starlingcoin.py        Help:  python starlingcoin.py --help
 """
@@ -42,7 +42,7 @@ except ImportError:
 import mining
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 
 # ---------------------------------------------------------------- network rules
 # network.json names the network and its launch. Changing it, or any rule below,
@@ -1659,7 +1659,7 @@ td button{padding:2px 10px;font-size:14px}pre{margin:12px 0 0;padding:12px;backg
 .msg{min-height:24px;margin:10px 0 0;font-size:14px;overflow-wrap:anywhere}.good{color:var(--good)}.bad{color:var(--bad)}
 ol.words{columns:3;padding-left:28px;margin:16px 0;font-size:18px;line-height:1.9}@media(max-width:520px){ol.words{columns:2}}summary{cursor:pointer;color:var(--main);font-weight:600}details{margin-top:16px}ul{padding-left:20px;margin:8px 0 0}
 </style></head><body><main><h1 id="title"></h1>
-<p class="banner">Test network. These coins have no value, and the network may be reset at any time. Not connected with Starling Bank or any other company.</p>
+<p class="banner">Experimental software with no independent security audit. Don't rely on these coins having any value. Not connected with Starling Bank or any other company.</p>
 <div class="grid" id="setup" hidden>
 <section id="s-new"><h2>Create a wallet</h2><form id="f-new"><label>Choose a password (10 characters or more)<input id="n1" type="password" autocomplete="new-password" required minlength="10"></label>
 <label>Type it again<input id="n2" type="password" autocomplete="new-password" required></label><button>Create wallet</button><p class="msg" id="m-new" role="status"></p></form></section>
@@ -1702,7 +1702,7 @@ on('f-send',f=>run(f,'m-send','/api/send',{to:$('to').value,amount:$('amount').v
 $('mine').onclick=async()=>{await post('/api/mine',{on:!mining});refresh()};
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('address').textContent);$('copy').textContent='Copied'}catch(e){$('copy').textContent='Select and copy it above'}setTimeout(()=>$('copy').textContent='Copy address',1800)};
 async function openBlock(h){const b=await(await fetch('/api/block?height='+h)).json();$('detail').hidden=false;$('detail').textContent=JSON.stringify(b,null,2)}
-async function refresh(){try{const s=await(await fetch('/api/status')).json();mining=s.mining;document.title=$('title').textContent=s.name+' test network';document.querySelectorAll('.tick').forEach(e=>e.textContent=s.ticker);
+async function refresh(){try{const s=await(await fetch('/api/status')).json();mining=s.mining;document.title=$('title').textContent=s.name;document.querySelectorAll('.tick').forEach(e=>e.textContent=s.ticker);
 $('setup').hidden=s.wallet;$('app').hidden=!s.wallet;
 if(s.wallet){$('balance').textContent=s.balance;$('maturing').textContent=s.maturing+' '+s.ticker;$('mature').textContent='Mined coins can be spent after '+s.maturity+' blocks.';$('address').textContent=s.address;[$('rate').textContent,$('rateunit').textContent]=speed(s.rate).split(' ');$('difficulty').textContent=num(s.difficulty);$('reward').textContent=s.reward+' '+s.ticker;$('found').textContent=num(s.found);
 $('mine').textContent=mining?'Stop mining':'Start mining';$('mine').className=mining?'plain':'';$('why').textContent=mining&&s.blocked?s.blocked:'';
@@ -1724,7 +1724,7 @@ def read_seeds():
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=f"Run a {NAME} test network node, wallet and miner.")
+    p = argparse.ArgumentParser(description=f"Run a {NAME} node, wallet and miner.")
     p.add_argument("--data", default=default_folder(), help="folder for the wallet and blocks")
     p.add_argument("--port", type=int, default=8080, help="dashboard port (this computer only)")
     p.add_argument("--p2p-port", type=int, default=DEFAULT_PORT, help="port other nodes connect to")

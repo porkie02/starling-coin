@@ -4,7 +4,7 @@
 It puts the launch settings into the ready-made Windows and Linux apps in builds/,
 and makes a source download for servers and other systems.
 
-python release.py --network starlingcoin-testnet-1 --launch "2027-01-16 18:00" \\
+python release.py --network starlingcoin-mainnet --launch "2027-01-16 18:00" \\
     --bitcoin-block 0000... --seed node1.example.org --seed node2.example.org
 """
 import argparse
@@ -79,7 +79,7 @@ def restamp_tar(source, target, base, swaps):
 
 def main():
     p = argparse.ArgumentParser(description="Build the release for a launch.")
-    p.add_argument("--network", required=True, help="unique id, such as starlingcoin-testnet-1")
+    p.add_argument("--network", required=True, help="unique id, such as starlingcoin-mainnet")
     p.add_argument("--launch", required=True, help="launch time in UTC, as 'YYYY-MM-DD HH:MM'")
     p.add_argument("--bitcoin-block", required=True, help="hash of the newest Bitcoin block")
     p.add_argument("--seed", action="append", required=True, help="one of your servers (repeatable)")

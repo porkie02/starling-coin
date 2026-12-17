@@ -1,4 +1,4 @@
-"""Desktop wallet for the test network, built with Qt."""
+"""Desktop wallet built with Qt."""
 import argparse
 import json
 import os
@@ -20,8 +20,8 @@ import mining
 import starlingcoin
 import stratum
 
-TITLE = f"{starlingcoin.NAME} test network"
-NOTICE = "Test network: these coins have no value, and the network may be reset at any time."
+TITLE = starlingcoin.NAME
+NOTICE = "Experimental software with no independent security audit. Don't rely on these coins having any value."
 
 # Night blue with the yellow from Starling's icon, and coral for coins that aren't ready.
 THEMES = {
@@ -826,7 +826,7 @@ class MainWindow(QMainWindow):
                 "A copy of the wallet file also works, but only with its password.",
                 button("Show recovery phrase", self.show_phrase), button("Save wallet file", self.save_copy))
         box.addWidget(label("About", "head"))
-        box.addWidget(label(f"{TITLE} {starlingcoin.VERSION}. Test software with no independent security audit.\n"
+        box.addWidget(label(f"{TITLE} {starlingcoin.VERSION}. Experimental software with no independent security audit.\n"
                             f"Network: {starlingcoin.NETWORK}\nYour files: {os.path.abspath(self.folder)}\n"
                             f"{starlingcoin.DISCLAIMER}\n"
                             "Uses Qt and PySide6 under the LGPL v3.", select=True))

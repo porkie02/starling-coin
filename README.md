@@ -1,4 +1,4 @@
-# Starling Coin test network
+# Starling Coin
 
 <img src="assets/starling.png" width="140" alt="Starling the bird">
 
@@ -6,12 +6,12 @@ An experimental SHA-256 coin: node, wallet and miner in one small program.
 
 **Not connected with Starling Bank or any other company.**
 
-**This is a test.** The coins have no value. The network may be reset at any time. The code hasn't had an independent security audit, so don't buy, sell or rely on these coins.
+**This is experimental software.** It hasn't had an independent security audit, and a serious bug or attack could wipe out balances. Nobody is selling these coins, they aren't an investment, and they may never be worth anything.
 
 ## Launch
 
 - **Mining opens:** 17 December 2026, 20:00 UTC. Nodes reject any block dated earlier.
-- **Network:** `starlingcoin-testnet-1`
+- **Network:** `starlingcoin-mainnet`
 - **Fair start:** the first block includes the hash of Bitcoin block 980572, found at 17:47 UTC that day. Nobody could have mined this chain before then.
 
 ## Get started

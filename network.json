@@ -1,7 +1,7 @@
 {
   "name": "Starling Coin",
   "ticker": "SBIRD",
-  "network": "starlingcoin-testnet-1",
+  "network": "starlingcoin-mainnet",
   "launch_time": 1797537600,
   "bitcoin_block": "00000000000000000001bbb4a4d49d8d3230f4498902af62e152396b9ab46fcf",
   "checkpoint_key": "c775ebd6ad3c39fa535eccc4df01400c52203d19d0a1e563fdfe95e77ac020b0",
