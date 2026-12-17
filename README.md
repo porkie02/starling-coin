@@ -49,6 +49,10 @@ To mine faster, raise **Processor cores to use** on the same tab. The browser ve
 
 It finds other nodes by itself. If it stays on "Waiting to connect to the network", check your internet connection and your computer's clock. Only use `--solo` for private experiments, because the public network will reject a chain you mined alone.
 
+## Look around the chain
+
+Open **Explorer** in the wallet to see every block, newest first. Search for a block number, a block or payment ID, or an address, and select any row to open it. It reads your own copy of the chain, so your searches never leave your computer.
+
 ## Check your download
 
 Compare the file's SHA-256 checksum with the one on the Releases page.

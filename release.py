@@ -23,7 +23,7 @@ import starlingcoin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = ["starlingcoin.py", "network.json", "seeds.txt", "wordlist.txt", "test_starlingcoin.py",
-         "setup-server.sh", "README.md", "LICENSE", "mining.py", "stratum.py", "mascot.py", "checkpoint.py", "starlingcoind.py", "starlingcoin_qt.py", "qt_wallet.py", "starlingcoin.spec", "build.py", "THIRD-PARTY.txt"]
+         "setup-server.sh", "README.md", "LICENSE", "mining.py", "stratum.py", "explorer.py", "mascot.py", "checkpoint.py", "starlingcoind.py", "starlingcoin_qt.py", "qt_wallet.py", "starlingcoin.spec", "build.py", "THIRD-PARTY.txt"]
 STAMP = (2026, 1, 1, 0, 0, 0)         # fixed, so anyone can rebuild identical files
 
 

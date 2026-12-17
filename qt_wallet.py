@@ -1,5 +1,6 @@
 """Desktop wallet built with Qt."""
 import argparse
+import html
 import json
 import os
 import shutil
@@ -8,13 +9,14 @@ import threading
 import time
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFontDatabase, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QDialog, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QPlainTextEdit, QProgressDialog, QPushButton, QSizePolicy, QSlider, QStackedWidget, QTableWidget,
     QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
+import explorer
 import mascot
 import mining
 import starlingcoin
@@ -275,6 +277,9 @@ def nav_icon(name):
             p.drawEllipse(QRectF(6, 8, 8, 8))
             for y in (9.5, 14.5):
                 lines((17, y), (17.5, y))
+        elif name == "Explorer":
+            p.drawEllipse(QRectF(4, 4, 12, 12))
+            lines((14.5, 14.5), (20, 20))
         elif name == "Network":
             lines((7.5, 8), (10.5, 15.5))
             lines((16.5, 8), (13.5, 15.5))
@@ -547,6 +552,7 @@ class MainWindow(QMainWindow):
                 ("Receive", self.build_receive), ("Transactions", self.build_activity),
                 ("Mining", self.build_mining),
                 *([("Machines", self.build_machines)] if starlingcoin.ASIC_MINING else []),
+                ("Explorer", self.build_explorer),
                 ("Network", self.build_network), ("Settings", self.build_settings))):
             page, box = QWidget(), QVBoxLayout()
             page.setObjectName("page")
@@ -813,6 +819,51 @@ class MainWindow(QMainWindow):
         self.blocks = table(["Block", "Hash", "Transactions", "Found"], 1)
         box.addWidget(self.blocks, 1)
 
+    def build_explorer(self, box):
+        self.explorer = explorer.Explorer(self.chain)
+        self.trail, self.shown, self.exploring, self.asked, self.explored_at = [None], None, False, 0, None
+        self.look_for = QLineEdit()
+        self.look_for.setPlaceholderText("Block number, block or payment ID, or address")
+        self.look_for.setAccessibleName("Search the chain")
+        self.look_for.returnPressed.connect(self.explore_search)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(self.look_for, 1)
+        row.addWidget(button("Search", self.explore_search, "main"))
+        box.addLayout(row)
+        self.explore_message = label()
+        box.addWidget(self.explore_message)
+        self.explore_title = label("Latest blocks", "head")
+        self.back = button("Back", self.explore_back)
+        self.newest = button("Latest blocks", lambda: self.explore(None))
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(self.explore_title, 1)
+        row.addWidget(self.back)
+        row.addWidget(self.newest)
+        box.addLayout(row)
+        self.facts = QLabel()
+        self.facts.setTextFormat(Qt.RichText)
+        self.facts.setWordWrap(True)
+        self.facts.setTextInteractionFlags(Qt.TextBrowserInteraction | Qt.TextSelectableByKeyboard)
+        self.facts.linkActivated.connect(self.explore)
+        self.facts.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        box.addWidget(self.facts)
+        self.results = table(["Block"], 0)
+        self.results.setAccessibleName("Explorer results. Press Enter to open a row.")
+        self.results.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.results.cellClicked.connect(lambda y, _: self.explore_row(y))
+        for key in (Qt.Key_Return, Qt.Key_Enter):
+            press = QShortcut(QKeySequence(key), self.results, lambda: self.explore_row(self.results.currentRow()))
+            press.setContext(Qt.WidgetShortcut)     # or it takes Enter from every other page
+        box.addWidget(self.results, 1)
+        self.results_gap = QWidget()
+        box.addWidget(self.results_gap, 1)
+        self.newer = button("Newer", lambda: self.explore(self.shown["newer"]))
+        self.older = button("Older", lambda: self.explore(self.shown["older"]))
+        box.addLayout(in_row(self.newer, self.older))
+        self.show_found(self.explorer.blocks())
+
     def build_settings(self, box):
         def section(title, text, *buttons):
             box.addWidget(label(title, "head"))
@@ -905,6 +956,97 @@ class MainWindow(QMainWindow):
         fill(self.blocks, [[f"{b['height']:,}", b["hash"], b["txs"],
                             time.strftime("%d %b %H:%M:%S", time.localtime(b["time"]))] for b in s["blocks"]])
 
+        if self.explored_at != (s["height"], s["blocks"][0]["hash"], s["waiting"], s["checkpoint"]):
+            self.explored_at = (s["height"], s["blocks"][0]["hash"], s["waiting"], s["checkpoint"])
+            if self.results.isVisible():
+                self.explore(self.trail[-1], again=True)
+
+    # -- explorer
+    def explore(self, place, again=False, back=False):
+        """Show a link, or the blocks from a height down. None means the latest blocks."""
+        if again and self.exploring:
+            return
+        self.exploring = True
+        self.asked += 1                 # only the newest request counts, so a click beats a refresh
+        mine = self.asked
+
+        def done(page):
+            if mine != self.asked:
+                return
+            self.exploring = False
+            if back:
+                self.trail.pop()
+            elif not again:
+                self.trail = self.trail[-49:] + [place]
+            if not again:
+                say(self.explore_message, "")
+            self.show_found(page, keep=again)
+
+        def failed(text):
+            if mine != self.asked:
+                return
+            self.exploring = False
+            say(self.explore_message, text, "bad")
+        self.tasks.run(lambda: self.explorer.open(place) if isinstance(place, str) else self.explorer.blocks(place),
+                       done, failed)
+
+    def explore_back(self):
+        if len(self.trail) > 1:
+            self.explore(self.trail[-2], back=True)
+
+    def explore_row(self, y):
+        link = self.shown["rows"][y][1] if 0 <= y < len(self.shown["rows"]) else None
+        if link:
+            self.explore(link)
+
+    def explore_search(self):
+        text = self.look_for.text()
+        if text.strip():
+            say(self.explore_message, "Searching...")
+            self.tasks.run(lambda: self.explorer.search(text), self.explore,
+                           lambda problem: say(self.explore_message, problem, "bad"))
+
+    def show_found(self, page, keep=False):
+        self.shown = page
+        self.explore_title.setText(page["title"])
+        self.back.setVisible(len(self.trail) > 1)
+        self.newest.setVisible(self.trail[-1] is not None)
+
+        def value(v):
+            return time.strftime("%d %b %Y %H:%M:%S", time.localtime(v)) if type(v) is int and v > 10 ** 9 else (
+                "" if v is None else str(v))
+        lines = []
+        for name, v, link in page["facts"]:
+            text = html.escape(value(v))
+            if len(text) > 60:          # somewhere to wrap in a narrow window
+                text = text[:32] + "&#8203;" + text[32:]
+            if link:
+                text = f'<a href="{html.escape(link)}" style="color:{theme["main"]}">{text}</a>'
+            lines.append(f'<tr><td style="color:{theme["soft"]};padding:3px 24px 3px 0">{html.escape(name)}</td>'
+                         f'<td style="padding:3px 0">{text}</td></tr>')
+        self.facts.setText(f"<table cellspacing=0>{''.join(lines)}</table>" if lines else "")
+        self.facts.setVisible(bool(lines))
+        columns, w = page["columns"], self.results
+        if w.hasFocus() and not columns:
+            self.back.setFocus()        # or the focus would jump to the menu
+        w.setVisible(bool(columns))
+        self.results_gap.setVisible(not columns)
+        if columns and [w.horizontalHeaderItem(i).text() for i in range(w.columnCount())] != columns:
+            w.setRowCount(0)
+            w.setColumnCount(len(columns))
+            w.setHorizontalHeaderLabels(columns)
+            wide = {"Mined by", "From", "To", "Other address"}
+            for i, name in enumerate(columns):
+                w.horizontalHeader().setSectionResizeMode(
+                    i, QHeaderView.Stretch if name in wide else QHeaderView.ResizeToContents)
+        fill(w, [[value(c) for c in cells] for cells, _ in page["rows"]])
+        if not keep:
+            w.clearSelection()
+            w.scrollToTop()
+        for b, way in ((self.newer, "newer"), (self.older, "older")):
+            b.setVisible("older" in page)
+            b.setEnabled(page.get(way) is not None)
+
     # -- actions
     def send(self):
         if not self.send_button.isEnabled():
@@ -975,6 +1117,7 @@ class MainWindow(QMainWindow):
         name = "light" if theme["back"] == THEMES["dark"]["back"] else "dark"
         use_theme(name)
         self.draw_icons()
+        self.show_found(self.shown, keep=True)
         self.name_theme_button()
         self.remember(theme=name)
 

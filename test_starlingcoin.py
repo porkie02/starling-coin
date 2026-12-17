@@ -9,6 +9,7 @@ import time
 import unittest
 
 import checkpoint
+import explorer
 import starlingcoin as s
 import stratum
 
@@ -1140,6 +1141,66 @@ class NetworkTests(Base):
         self.addCleanup(server.shutdown)
         with self.assertRaises(s.urllib.error.HTTPError):
             s.Network(self.chain, lan=True).call(f"127.0.0.1:{server.server_port}", "/p2p/info")
+
+
+class ExplorerTests(Base):
+    def test_finds_blocks_payments_and_addresses(self):
+        look = explorer.Explorer(self.chain)
+        for _ in range(30):
+            self.mine()
+        tx = self.pay(self.alice, self.bob, 5 * s.UNIT)
+        key = s.txid(tx)
+        self.assertEqual(dict(f[:2] for f in look.open(f"payment:{key}")["facts"])["State"], "Waiting to go into a block")
+        self.assertEqual(look.open(f"address:{self.bob.address}")["rows"][0][0][3], "Waiting")
+        self.mine()
+
+        self.assertEqual(look.search(" 31 "), f"block:{self.chain.tip}")
+        self.assertEqual(look.search(self.chain.tip.upper()), f"block:{self.chain.tip}")
+        self.assertEqual(look.search(key), f"payment:{key}")
+        self.assertEqual(look.search(self.bob.address), f"address:{self.bob.address}")
+        block = look.open(f"block:{self.chain.tip}")
+        self.assertEqual([r[0][0] for r in block["rows"]], ["Mined", "Payment"])
+        payment = dict(f[:2] for f in look.open(block["rows"][1][1])["facts"])
+        self.assertEqual((payment["From"], payment["To"], payment["Block"]), (self.alice.address, self.bob.address, "31"))
+        bob = look.open(f"address:{self.bob.address}")
+        self.assertIn(("Balance", f"5.00 {s.TICKER}", None), bob["facts"])
+        self.assertEqual(bob["rows"][0][0][:4], ["Received", "+5.00", self.alice.address, "31"])
+        self.assertEqual(len(look.open(f"address:{self.alice.address}")["rows"]), 32)
+
+    def test_pages_cover_every_block_once(self):
+        for _ in range(60):
+            self.mine()
+        look, page, seen = explorer.Explorer(self.chain), None, []
+        page = look.blocks()
+        while True:
+            seen += [r[0][0] for r in page["rows"]]
+            if page["older"] is None:
+                break
+            page = look.blocks(page["older"])
+        self.assertEqual(seen, [str(i) for i in range(60, -1, -1)])
+
+    def test_first_block_opens(self):
+        look = explorer.Explorer(self.chain)
+        self.assertEqual(look.open(look.blocks()["rows"][0][1])["rows"], [])
+
+    def test_replaced_block_and_its_payments_do_not_count(self):
+        look = explorer.Explorer(self.chain)
+        self.mine()
+        old = self.mine()
+        lost = look.open(f"block:{self.chain.tip}")["rows"][0][1]
+        h, other = self.chain.tip, s.Chain()
+        other.add_block(self.chain.blocks[self.chain.main[1]])
+        for _ in range(3):
+            self.chain.add_block(self.mine(other, self.bob))
+        self.assertIn("Replaced", dict(f[:2] for f in look.open(f"block:{h}")["facts"])["State"])
+        with self.assertRaises(s.Invalid):
+            look.open(lost)
+
+    def test_nonsense_is_refused_kindly(self):
+        look = explorer.Explorer(self.chain)
+        for text in ("", "cat", "999", "<b>", "ST" + "0" * 48, "f" * 64, "-1", "9" * 30):
+            with self.assertRaises(s.Invalid, msg=text):
+                look.search(text)
 
 
 if __name__ == "__main__":
