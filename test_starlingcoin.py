@@ -1,6 +1,7 @@
 """Checks for the test network. Run with:  python -m unittest -v test_starlingcoin"""
 import copy
 import http.client
+import hashlib
 import json
 import os
 import tempfile
@@ -1141,6 +1142,60 @@ class NetworkTests(Base):
         self.addCleanup(server.shutdown)
         with self.assertRaises(s.urllib.error.HTTPError):
             s.Network(self.chain, lan=True).call(f"127.0.0.1:{server.server_port}", "/p2p/info")
+
+
+class ReleaseTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.signer = s.key_from_entropy(b"r" * 16)
+        self.saved["CHECKPOINT_KEY"] = s.CHECKPOINT_KEY
+        s.CHECKPOINT_KEY = s.public_hex(self.signer)
+        self.files = os.path.join(self.folder, "release")
+        os.makedirs(self.files)
+
+    def write(self, version, content=b"wallet"):
+        with open(os.path.join(self.files, f"starlingcoin-mainnet-{version}-source.zip"), "wb") as f:
+            f.write(content)
+        sums = os.path.join(self.files, "SHA256SUMS")
+        with open(sums, "w") as f:
+            f.write(f"{hashlib.sha256(content).hexdigest()}  starlingcoin-mainnet-{version}-source.zip\n")
+        return sums
+
+    def test_signed_release_checks_out_and_tampering_is_caught(self):
+        sums = self.write("9.0.0")
+        checkpoint.sign_release(self.signer, sums)
+        self.assertIn("source.zip matches", checkpoint.verify_release(sums))
+        with open(os.path.join(self.files, "starlingcoin-mainnet-9.0.0-source.zip"), "ab") as f:
+            f.write(b"!")
+        with self.assertRaisesRegex(s.Invalid, "doesn't match"):
+            checkpoint.verify_release(sums)
+        self.write("9.0.1")                     # a new list without a new signature
+        with self.assertRaisesRegex(s.Invalid, "NOT signed"):
+            checkpoint.verify_release(sums)
+        checkpoint.sign_release(s.key_from_entropy(b"x" * 16), sums)
+        with self.assertRaisesRegex(s.Invalid, "NOT signed"):
+            checkpoint.verify_release(sums)
+
+    def test_nodes_pass_on_only_newer_signed_notices(self):
+        network = s.Network(self.chain, folder=self.folder)
+        old = checkpoint.sign_release(self.signer, self.write("0.0.1"))
+        self.assertTrue(network.add_release(old))
+        self.assertIsNone(network.newer_release())
+        new = checkpoint.sign_release(self.signer, self.write("99.0.0"))
+        self.assertTrue(network.add_release(new))
+        self.assertFalse(network.add_release(old))
+        self.assertEqual(network.newer_release(), "99.0.0")
+        self.assertFalse(network.add_release({**new, "version": "99.0.1"}))
+        self.assertFalse(network.add_release(checkpoint.sign_release(s.key_from_entropy(b"x" * 16), self.write("100.0.0"))))
+        self.mine()                             # a checkpoint signature is no use as a release notice
+        c = checkpoint.sign(self.signer, 1, self.chain.tip)
+        self.assertFalse(s.is_release({"version": "99.0.2", "sums": c["hash"], "sig": c["sig"]}))
+        self.assertEqual(s.Network(self.chain, folder=self.folder).newer_release(), "99.0.0")   # remembered
+
+    def test_versions_compare_as_numbers(self):
+        self.assertLess(s.version_number("0.9.9"), s.version_number("0.10.0"))
+        for bad in ("1.2", "1.2.3.4", "a.b.c", None, 5, "01.2.3x"):
+            self.assertIsNone(s.version_number(bad))
 
 
 class ExplorerTests(Base):

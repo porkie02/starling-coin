@@ -13,11 +13,12 @@ from PySide6.QtGui import QColor, QFontDatabase, QIcon, QKeySequence, QPainter, 
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QDialog, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
-    QPlainTextEdit, QProgressDialog, QPushButton, QSizePolicy, QSlider, QStackedWidget, QTableWidget,
+    QPlainTextEdit, QProgressDialog, QPushButton, QSizePolicy, QSlider, QStackedWidget, QSystemTrayIcon, QTableWidget,
     QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 import explorer
 import mascot
+import segno
 import mining
 import starlingcoin
 import stratum
@@ -508,6 +509,43 @@ class SetupDialog(QDialog):
                   lambda _: self.accept())
 
 
+def keep_awake(on):
+    """Stop Windows sleeping while machines mine through this wallet. The screen can still turn off."""
+    if sys.platform == "win32":
+        import ctypes
+        continuous, system = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(continuous | (system if on else 0))
+
+
+class QrCode(QWidget):
+    """The address as a QR code, so a phone can read it."""
+
+    def __init__(self):
+        super().__init__()
+        self.cells = []
+        self.setFixedSize(196, 196)
+        self.setAccessibleName("QR code of your address")
+
+    def show_text(self, text):
+        self.cells = [list(row) for row in segno.make(text, error="m", boost_error=False).matrix] if text else []
+        self.update()
+
+    def paintEvent(self, _):
+        if not self.cells:
+            return
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("white"))        # dark on light, or phones can't read it
+        size = len(self.cells) + 8                      # four blank cells round the edge
+        cell = self.width() / size
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("black"))
+        for y, row in enumerate(self.cells):
+            for x, on in enumerate(row):
+                if on:
+                    p.drawRect(QRectF((x + 4) * cell, (y + 4) * cell, cell + 0.5, cell + 0.5))
+        p.end()
+
+
 def in_words(seconds):
     if seconds < 1.5:
         return "second"
@@ -594,6 +632,14 @@ class MainWindow(QMainWindow):
         centre.setFocus()               # no outline until someone uses the keyboard
         self.draw_icons()
 
+        self.tray, self.found_seen = None, None
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = QSystemTrayIcon(app_icon(), self)
+            self.tray.setToolTip(TITLE)
+            self.tray.activated.connect(lambda *_: (self.showNormal(), self.raise_(), self.activateWindow()))
+            self.tray.show()
+        if starlingcoin.ASIC_MINING and load_settings(self.folder).get("machines"):
+            QTimer.singleShot(0, self.toggle_machines)
         self.updated.connect(self.show_status, Qt.QueuedConnection)
         self.stopping = threading.Event()
         threading.Thread(target=self.watch, daemon=True).start()
@@ -604,6 +650,13 @@ class MainWindow(QMainWindow):
 
     # -- screens
     def build_overview(self, box):
+        self.update_note = QLabel()
+        self.update_note.setObjectName("notice")
+        self.update_note.setTextFormat(Qt.RichText)
+        self.update_note.setOpenExternalLinks(True)
+        self.update_note.setWordWrap(True)
+        self.update_note.hide()
+        box.addWidget(self.update_note)
         box.addWidget(label("Ready to spend"))
         self.balance = label("0.00", "huge", select=True)
         self.balance.setWordWrap(False)
@@ -683,6 +736,9 @@ class MainWindow(QMainWindow):
         box.addSpacing(6)
         self.copy_button = button("Copy address", self.copy_address, "main")
         box.addLayout(in_row(self.copy_button))
+        box.addSpacing(16)
+        self.qr = QrCode()
+        box.addWidget(self.qr)
         box.addStretch()
 
     def build_activity(self, box):
@@ -750,6 +806,8 @@ class MainWindow(QMainWindow):
         box.addLayout(in_row(self.machines_button))
         self.machines_message = label()
         box.addWidget(self.machines_message)
+        self.machines_odds = label()
+        box.addWidget(self.machines_odds)
         self.machines_warning = label()
         box.addWidget(self.machines_warning)
         box.addSpacing(6)
@@ -763,10 +821,11 @@ class MainWindow(QMainWindow):
                             "ordinary computers will rarely find a block afterwards. To experiment, use a separate "
                             "data folder. Late shares arrived just after a new block. They're normal, especially "
                             "while blocks are coming quickly.", "soft"))
-        self.machines_error = ""
+        self.machines_error, self.network_speed, self.awake, self.found_seen = "", None, False, None
 
     def toggle_machines(self):
         on = not self.stratum.listener
+        self.remember(machines=on)      # so a restart doesn't quietly stop the machines
         self.machines_error = ""
         if on:
             try:
@@ -780,11 +839,17 @@ class MainWindow(QMainWindow):
     def show_machines(self):
         s = self.stratum.status()
         self.machines_button.setText("Stop machines connecting" if s["on"] else "Let machines connect")
+        busy = s["on"] and any(m["last"] and time.time() - m["last"] < 300 for m in s["machines"])
+        if busy != self.awake:
+            self.awake = busy
+            keep_awake(busy)
         if not s["on"]:
             say(self.machines_message, self.machines_error, "bad")
             self.machines_how.setText("")
             self.machines_warning.setText("")
+            self.machines_odds.setText("")
             return fill(self.machines, [])
+        self.machines_odds.setText(self.odds(sum(m["rate"] for m in s["machines"])))
         blocked, count = self.miner.blocked(), len(s["machines"])
         if blocked:
             say(self.machines_message, blocked + " Machines will wait until then.", "bad")
@@ -801,6 +866,26 @@ class MainWindow(QMainWindow):
                               f"{m['shares']:,}", f"{m['late']:,}", f"{m['rejected']:,}",
                               time.strftime("%H:%M:%S", time.localtime(m["last"])) if m["last"] else "None yet"]
                              for m in s["machines"]])
+
+    def odds(self, rate):
+        """How often the machines should find a block, at today's network speed."""
+        network = self.network_speed
+        if not rate or not network:
+            return ""
+        share = min(1.0, rate / max(network, rate))
+        every = starlingcoin.BLOCK_SECONDS / share
+        if share > 0.9:
+            return "Your machines are nearly all of the network's mining power, so they'll find most blocks."
+        return (f"Your machines are about {share:.1%} of the network's mining power, so expect a block about every "
+                f"{in_words(every)}, or around {86400 / every:,.0f} a day. It's down to luck, so some gaps will be "
+                f"much longer.{' Your computer is being kept awake so they can keep mining.' if self.awake else ''}")
+
+    def notice_found(self, found, height):
+        """Pop up a message when this wallet finds a block."""
+        if self.found_seen is not None and found > self.found_seen and self.tray:
+            self.tray.showMessage(TITLE, f"You found block {height:,}. The coins can be spent after "
+                                         f"{starlingcoin.MATURITY} more blocks.", app_icon(), 10000)
+        self.found_seen = found
 
     def build_network(self, box):
         self.network_rate = label("", "figure")
@@ -913,6 +998,7 @@ class MainWindow(QMainWindow):
         if self.address.text() != s["address"]:
             self.address.setText(s["address"])
             self.address.setCursorPosition(0)
+            self.qr.show_text(s["address"])
         rows = [[kind, amount, state, other, time.strftime("%d %b %Y %H:%M", time.localtime(when)) if when else ""]
                 for kind, state, amount, when, other in s["activity"]]
         fill(self.recent, [[r[0], r[1], r[2], r[4]] for r in rows[:6]])
@@ -943,8 +1029,16 @@ class MainWindow(QMainWindow):
         self.side_mining.setText(f"Mining at {starlingcoin.format_speed(rate)}" if rate else "Not mining")
         self.side_peers.setText("1 connection" if live == 1 else f"{live} connections")
         self.side_block.setText(busy[0].capitalize() if busy else f"Block {s['height']:,}")
+        self.network_speed = s["network_rate"]
         if starlingcoin.ASIC_MINING:
             self.show_machines()
+        self.notice_found(s["found"] + self.stratum.status()["found"], s["height"])
+        update = s.get("update")
+        self.update_note.setVisible(bool(update))
+        if update:
+            self.update_note.setText(f'Version {html.escape(update)} is out. Download it from '
+                                     f'<a href="{starlingcoin.RELEASES_URL}" style="color:{theme["main"]}">'
+                                     f'{starlingcoin.RELEASES_URL.split("//")[1]}</a>, then close this one and open the new one.')
         network = s["network_rate"]
         self.network_rate.setText("Network speed: " + ("not enough blocks yet" if network is None
                                                        else starlingcoin.format_speed(network)))
@@ -1146,6 +1240,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.hide()
+        if self.tray:
+            self.tray.hide()
+        keep_awake(False)
         self.miner.wanted.clear()
         self.stratum.stop()
         self.stopping.set()

@@ -42,7 +42,7 @@ except ImportError:
 import mining
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "0.10.3"
+VERSION = "0.11.0"
 
 # ---------------------------------------------------------------- network rules
 # network.json names the network and its launch. Changing it, or any rule below,
@@ -345,6 +345,34 @@ def make_genesis():
 def checkpoint_bytes(height, h):
     return b"sterling checkpoint 1\n" + canonical(
         {"genesis": block_hash(make_genesis()), "height": height, "hash": h})
+
+
+# A release notice says which version is newest, signed with the same key. Nodes pass the newest
+# one along, so wallets can say when to update. The message starts differently from a checkpoint,
+# so one can never be passed off as the other.
+RELEASES_URL = "https://github.com/porkie02/starling-coin/releases"
+
+
+def version_number(v):
+    return tuple(int(x) for x in v.split(".")) if isinstance(v, str) and re.fullmatch(r"\d{1,4}(\.\d{1,4}){2}", v) else None
+
+
+def release_bytes(version, sums):
+    return b"starling release 1\n" + canonical(
+        {"genesis": block_hash(make_genesis()), "version": version, "sums": sums})
+
+
+def is_release(r):
+    """True only for a release notice signed by the key in network.json."""
+    if not (CHECKPOINT_KEY and isinstance(r, dict) and set(r) == {"version", "sums", "sig"}
+            and version_number(r["version"]) and is_hex(r["sums"], 64) and is_hex(r["sig"], 128)):
+        return False
+    try:
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(CHECKPOINT_KEY)).verify(
+            bytes.fromhex(r["sig"]), release_bytes(r["version"], r["sums"]))
+        return True
+    except (InvalidSignature, ValueError):
+        return False
 
 
 def is_checkpoint(c):
@@ -1019,6 +1047,12 @@ class Network:
         self.lock = threading.RLock()
         self.changed = threading.Condition()
         self.path = os.path.join(folder, "peers.json") if folder else None
+        self.release, self.release_path = None, os.path.join(folder, "release.json") if folder else None
+        try:
+            with open(self.release_path, encoding="utf-8") as f:
+                self.add_release(json.load(f))
+        except (TypeError, ValueError, OSError):
+            pass
         if self.path and os.path.exists(self.path):
             try:
                 with open(self.path, encoding="utf-8") as f:
@@ -1027,6 +1061,26 @@ class Network:
             except (ValueError, TypeError, OSError):
                 pass
         chain.on_change = self.notify
+
+    def add_release(self, r):
+        """Keep a signed release notice if it's newer than ours. Returns True if it was news."""
+        if not is_release(r):
+            return False
+        with self.lock:
+            if self.release and version_number(r["version"]) <= version_number(self.release["version"]):
+                return False
+            self.release = {k: r[k] for k in ("version", "sums", "sig")}
+        if self.release_path:
+            try:
+                write_private(self.release_path, json.dumps(self.release).encode())
+            except OSError:
+                pass
+        return True
+
+    def newer_release(self):
+        """The newest signed version, if it's newer than this one."""
+        r = self.release
+        return r["version"] if r and version_number(r["version"]) > version_number(VERSION) else None
 
     def notify(self):
         with self.changed:
@@ -1157,6 +1211,11 @@ class Network:
         ours = chain.wanted or chain.checkpoint
         if ours and "checkpoint" in info and (not theirs or theirs["height"] < ours["height"]):
             self.call(peer, "/p2p/checkpoint", ours)
+        self.add_release(info.get("release"))
+        mine = self.release
+        if mine and "release" in info and (not is_release(info["release"]) or
+                                           version_number(info["release"]["version"]) < version_number(mine["version"])):
+            self.call(peer, "/p2p/release", mine)
         missing_checkpoint = bool(chain.wanted)
         if info["tip"] != chain.tip:
             their_work, our_work = int(info["work"]), chain.work_of[chain.tip]
@@ -1422,7 +1481,7 @@ class JsonHandler(BaseHTTPRequestHandler):
 def p2p_handler(chain, network):
     """The public side. It knows nothing about the wallet."""
     costs = {"/p2p/blocks": 10, "/p2p/push": 2, "/p2p/pool": 3, "/p2p/hello": 20,
-             "/p2p/checkpoint": 5}
+             "/p2p/checkpoint": 5, "/p2p/release": 5}
 
     class Handler(JsonHandler):
         def get(self):
@@ -1435,7 +1494,8 @@ def p2p_handler(chain, network):
                             "settled": [settled, chain.main[settled]] if settled > 0 else None,
                             "genesis": chain.genesis, "tip": chain.tip, "height": chain.height,
                             "work": str(chain.work_of[chain.tip]), "locator": chain.locator(),
-                            "pool": chain.pool_digest(), "id": network.id, "version": VERSION}
+                            "pool": chain.pool_digest(), "id": network.id, "version": VERSION,
+                            "release": network.release}
                 self.reply(info)
             elif self.path == "/p2p/peers":
                 self.reply(network.sample())
@@ -1468,6 +1528,9 @@ def p2p_handler(chain, network):
                 if not is_int(data["port"], 1024, 65535):
                     raise Invalid("Port is out of range.")
                 self.reply({"listed": network.hello(ip, data["port"])})
+            elif self.path == "/p2p/release":
+                network.add_release(data)
+                self.reply({"version": network.release["version"] if network.release else None})
             elif self.path == "/p2p/checkpoint":
                 chain.add_checkpoint(data)
                 current = chain.wanted or chain.checkpoint
@@ -1553,7 +1616,8 @@ class View:
                 "reward": format_amount(block_reward(chain.height + 1)),
                 "checkpoint": chain.checkpoint["height"] if chain.checkpoint else 0,
                 "supply": format_amount(sum(b for b, _ in chain.accounts.values()) + chain.maturing()),
-                "peers": [[p, s] for p, s in list(self.network.active.items())]}
+                "peers": [[p, s] for p, s in list(self.network.active.items())],
+                "update": self.network.newer_release()}
             if wallet.address:
                 def sent(tx, where):
                     return ["Sent", where, "-" + format_amount(tx["amount"] + tx["fee"]), None, tx["to"]]

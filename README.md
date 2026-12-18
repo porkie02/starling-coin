@@ -63,6 +63,14 @@ Compare the file's SHA-256 checksum with the one on the Releases page.
 
 If they don't match exactly, delete the file.
 
+From 0.11.0, each release also has a `SHA256SUMS.sig` file, signed with the project's key. It proves the checksums came from the project, not from someone copying the page. If you already have the source code from an earlier release, put `SHA256SUMS`, `SHA256SUMS.sig` and your downloads in its folder and run:
+
+```
+python checkpoint.py verify SHA256SUMS
+```
+
+The wallet also tells you when a newer signed version is out.
+
 ## Keep your wallet safe
 
 - Your recovery phrase is the only way back in if you lose your computer or password. Keep it on paper.

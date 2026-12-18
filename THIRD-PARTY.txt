@@ -16,6 +16,7 @@ Microsoft Visual C++ runtime (Windows)      Microsoft redistributable terms
 GLib (Linux)                                LGPL v2.1        https://gitlab.gnome.org/GNOME/glib
 Other Linux display, font and compression libraries are under MIT-style,
 BSD-style, zlib, FreeType or LGPL licences.
+segno (Lars Heuer)                          BSD 3-Clause     https://github.com/heuer/segno
 BIP39 English word list                     MIT              https://github.com/trezor/python-mnemonic
 
 ======================================================================
