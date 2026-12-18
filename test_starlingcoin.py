@@ -1179,6 +1179,16 @@ class ExplorerTests(Base):
             page = look.blocks(page["older"])
         self.assertEqual(seen, [str(i) for i in range(60, -1, -1)])
 
+    def test_miners_are_counted(self):
+        for _ in range(3):
+            self.mine()
+        self.mine(who=self.bob)
+        page = explorer.Explorer(self.chain).open("miners:")
+        self.assertEqual([r[0][:3] for r in page["rows"]],
+                         [[self.alice.address, "3", "75.0%"], [self.bob.address, "1", "25.0%"]])
+        self.assertEqual(page["rows"][1][1], f"address:{self.bob.address}")
+        self.assertIn(("Addresses that have mined", "2", None), page["facts"])
+
     def test_first_block_opens(self):
         look = explorer.Explorer(self.chain)
         self.assertEqual(look.open(look.blocks()["rows"][0][1])["rows"], [])

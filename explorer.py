@@ -1,7 +1,7 @@
 """Looks things up in the chain for the wallet's Explorer page. It only ever reads.
 
 Every page is a dictionary: a title, facts as (name, value, link), and a table whose rows
-each have a link. A link is "block:HASH", "payment:ID" or "address:ADDRESS".
+each have a link. A link is "block:HASH", "payment:ID", "address:ADDRESS" or "miners:".
 """
 import re
 
@@ -10,6 +10,7 @@ from starlingcoin import Invalid, address_from_public_key, format_amount, txid
 
 PAGE_ROWS = 25
 ADDRESS_ROWS = 200
+RECENT_BLOCKS = 1000
 
 
 class Explorer:
@@ -54,7 +55,35 @@ class Explorer:
 
     def open(self, link):
         kind, _, key = link.partition(":")
-        return {"block": self._block, "payment": self._payment, "address": self._address}[kind](key)
+        return {"block": self._block, "payment": self._payment, "address": self._address,
+                "miners": self._miners}[kind](key)
+
+    def _miners(self, _=None):
+        """Who found the blocks, most first. Addresses aren't people: a pool shares one between many."""
+        chain = self.chain
+        with chain.lock:
+            main = list(chain.main)
+        found, recent, last = {}, {}, {}
+        for height in range(1, len(main)):
+            block = chain.blocks.get(main[height])
+            if not block:
+                continue
+            who = block["txs"][0]["to"]
+            found[who] = found.get(who, 0) + 1
+            last[who] = height
+            if height > len(main) - 1 - RECENT_BLOCKS:
+                recent[who] = recent.get(who, 0) + 1
+        total = sum(found.values())
+        latest = min(RECENT_BLOCKS, total)
+
+        def share(n, of):
+            return f"{100 * n / of:.1f}%" if of else ""
+        rows = [([who, f"{n:,}", share(n, total), share(recent.get(who, 0), latest), f"{last[who]:,}"], f"address:{who}")
+                for who, n in sorted(found.items(), key=lambda x: (-x[1], x[0]))]
+        facts = [("Addresses that have mined", f"{len(found):,}", None), ("Blocks mined", f"{total:,}", None),
+                 ("Note", "One person can use several addresses, and a pool shares one address between many miners.", None)]
+        return {"title": "Miners", "facts": facts,
+                "columns": ["Mined by", "Blocks", "Share", f"Last {latest:,} blocks", "Latest block"], "rows": rows}
 
     def _find(self, key):
         """Where a payment is: "waiting", (block hash, place), or None."""

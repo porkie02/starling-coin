@@ -836,10 +836,12 @@ class MainWindow(QMainWindow):
         self.explore_title = label("Latest blocks", "head")
         self.back = button("Back", self.explore_back)
         self.newest = button("Latest blocks", lambda: self.explore(None))
+        self.who = button("Miners", lambda: self.explore("miners:"))
         row = QHBoxLayout()
         row.setSpacing(10)
         row.addWidget(self.explore_title, 1)
         row.addWidget(self.back)
+        row.addWidget(self.who)
         row.addWidget(self.newest)
         box.addLayout(row)
         self.facts = QLabel()
@@ -965,6 +967,7 @@ class MainWindow(QMainWindow):
     def explore(self, place, again=False, back=False):
         """Show a link, or the blocks from a height down. None means the latest blocks."""
         if again and self.exploring:
+            self.explored_at = None     # busy, so try again at the next status update
             return
         self.exploring = True
         self.asked += 1                 # only the newest request counts, so a click beats a refresh
@@ -1011,6 +1014,7 @@ class MainWindow(QMainWindow):
         self.explore_title.setText(page["title"])
         self.back.setVisible(len(self.trail) > 1)
         self.newest.setVisible(self.trail[-1] is not None)
+        self.who.setVisible(self.trail[-1] != "miners:")
 
         def value(v):
             return time.strftime("%d %b %Y %H:%M:%S", time.localtime(v)) if type(v) is int and v > 10 ** 9 else (
